@@ -2,14 +2,13 @@
 
 Calculates true 3D coordinates (X Easting, Y Northing, Z Elevation / TVD)
 along curved/deviated borehole paths using the industry-standard
-Minimum Curvature Method (SPE / API standard, identical to GEOVIA Surpac).
+Minimum Curvature Method (the standard directional-survey calculation).
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -104,15 +103,36 @@ def minimum_curvature(
     return stations
 
 
-def interpolate_path(stations: list[SurveyStation], depths: list[float] | np.ndarray) -> np.ndarray:
-    """Interpolate 3D coordinates (x, y, z) for any list of depths downhole."""
-    st_md = np.array([st.depth for st in stations])
-    st_x = np.array([st.x for st in stations])
-    st_y = np.array([st.y for st in stations])
-    st_z = np.array([st.z for st in stations])
+def _tangent(dip: float, azimuth: float) -> np.ndarray:
+    """Unit vector (east, north, up) pointing down the hole."""
+    d, a = math.radians(dip), math.radians(azimuth)
+    return np.array([math.cos(d) * math.sin(a), math.cos(d) * math.cos(a), math.sin(d)])
 
-    d = np.asarray(depths, float)
-    x = np.interp(d, st_md, st_x)
-    y = np.interp(d, st_md, st_y)
-    z = np.interp(d, st_md, st_z)
-    return np.column_stack([x, y, z])
+
+def interpolate_path(stations: list[SurveyStation], depths: list[float] | np.ndarray) -> np.ndarray:
+    """3D coordinates (x, y, z) at any measured depths.
+
+    Between two stations the point lies on the minimum-curvature arc, not on the straight chord.
+    Below the last station (or in a hole with no survey, which is taken as vertical) the hole
+    carries on in its last known direction.
+    """
+    d = np.atleast_1d(np.asarray(depths, float))
+    md = np.array([s.depth for s in stations], float)
+    P = np.array([[s.x, s.y, s.z] for s in stations], float)
+    T = np.array([_tangent(s.dip, s.azimuth) for s in stations])
+    k = np.clip(np.searchsorted(md, d, side="right") - 1, 0, len(md) - 1)
+    out = P[k] + (d - md[k])[:, None] * T[k]  # straight on from the station above
+    for seg in range(len(md) - 1):
+        m = k == seg
+        if not m.any():
+            continue
+        L = md[seg + 1] - md[seg]
+        beta = math.acos(float(np.clip(T[seg] @ T[seg + 1], -1.0, 1.0)))
+        if L <= 0 or beta < 1e-6 or beta > math.pi - 1e-6:
+            f = (d[m] - md[seg]) / max(L, 1e-12)
+            out[m] = P[seg] + f[:, None] * (P[seg + 1] - P[seg])
+            continue
+        n = (T[seg + 1] - math.cos(beta) * T[seg]) / math.sin(beta)
+        th = beta * (d[m] - md[seg]) / L
+        out[m] = P[seg] + (L / beta) * (np.sin(th)[:, None] * T[seg] + (1 - np.cos(th))[:, None] * n)
+    return out

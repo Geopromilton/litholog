@@ -83,7 +83,7 @@ COLUMN_ALIASES = {
         "k": ["k", "potassium", "k_plus"],
         "cl": ["cl", "chloride", "chlorine"],
         "so4": ["so4", "sulfate", "sulphate", "so42"],
-        "hco3": ["hco3", "bicarbonate", "alkalinity"],
+        "hco3": ["hco3", "bicarbonate"],
         "co3": ["co3", "carbonate"],
         "no3": ["no3", "nitrate"],
         "ph": ["ph"],
@@ -93,8 +93,8 @@ COLUMN_ALIASES = {
     "survey": {
         "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id"],
         "depth": ["depth", "md", "measured_depth"],
-        "dip": ["dip", "inclination", "inc"],
-        "azimuth": ["azimuth", "azi", "bearing", "dir"],
+        "dip": ["dip"],
+        "azimuth": ["azimuth", "azi", "bearing", "dir", "azm"],
     },
     "assays": {
         "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id", "sample_id"],
@@ -139,7 +139,39 @@ def _match_table(sheet_name: str):
     return None
 
 
-def _standardize(df: pd.DataFrame, table: str) -> pd.DataFrame:
+def to_number(col, notes: list | None = None, what: str = "") -> pd.Series:
+    """Numbers from a spreadsheet column. "<0.05" (below detection) is read as half the limit."""
+    out = pd.to_numeric(col, errors="coerce")
+    text = col[out.isna() & col.notna()].astype(str).str.strip()
+    if len(text):
+        clean = text.str.replace(",", "", regex=False)
+        out = out.astype(float)
+        out[clean.index] = pd.to_numeric(clean, errors="coerce")
+        low = clean.str.extract(r"^<\s*([\d.]+)$")[0].dropna()
+        if len(low):
+            out[low.index] = pd.to_numeric(low, errors="coerce") / 2
+            if notes is not None:
+                notes.append(f"{what}: {len(low)} value(s) below detection read as half the detection limit")
+    return out
+
+
+def _survey_dips(df, notes):
+    """Bring the ways of writing hole inclination to dip below horizontal (-90 = straight down)."""
+    inc = next((c for c in ("inclination", "inc") if c in df.columns), None)
+    dip = to_number(df["dip"])
+    if not dip.notna().any() and inc:
+        # Directional-survey convention: inclination from vertical, 0 = straight down.
+        df["dip"] = to_number(df[inc]) - 90.0
+        if notes is not None:
+            notes.append(f"Survey: '{inc}' read as the angle from vertical (0 = straight down)")
+        return
+    if dip.notna().any() and (dip.dropna() >= 0).all() and (dip > 0).any():
+        df["dip"] = -dip
+        if notes is not None:
+            notes.append("Survey: dips are all positive, so they were read as degrees below horizontal")
+
+
+def _standardize(df: pd.DataFrame, table: str, notes: list | None = None) -> pd.DataFrame:
     df = df.dropna(how="all").copy()
     aliases = COLUMN_ALIASES.get(table, {})
     rename, used = {}, set()
@@ -163,8 +195,17 @@ def _standardize(df: pd.DataFrame, table: str) -> pd.DataFrame:
     if "borehole_id" in df.columns:
         df = df[df["borehole_id"].notna()]
         df["borehole_id"] = df["borehole_id"].map(_clean_id)
+    if table == "water_quality" and "alkalinity" in df.columns:
+        # Laboratories report total alkalinity as CaCO3: 1 mg/L CaCO3 = 1.2192 mg/L HCO3.
+        alk = to_number(df["alkalinity"]) * 1.2192
+        used_alk = int((df["hco3"].isna() & alk.notna()).sum())
+        df["hco3"] = to_number(df["hco3"]).fillna(alk)
+        if used_alk and notes is not None:
+            notes.append(f"Water quality: HCO3 of {used_alk} sample(s) calculated from Alkalinity as CaCO3 (x 1.2192)")
+    if table == "survey":
+        _survey_dips(df, notes)
     for col in NUMERIC.get(table, []):
-        df[col] = pd.to_numeric(df[col], errors="coerce")
+        df[col] = to_number(df[col], notes if table in ("water_quality", "assays") else None, f"{table}: {col}")
     if table == "lithology":
         df["code"] = df["code"].map(lambda v: "" if pd.isna(v) else str(v).strip().upper())
     if table == "construction":
@@ -173,8 +214,11 @@ def _standardize(df: pd.DataFrame, table: str) -> pd.DataFrame:
         df["date"] = df["date"].map(parse_date)
     if table == "assays":
         for c in df.columns:
-            if c not in ("borehole_id", "sample_id"):
-                df[c] = pd.to_numeric(df[c], errors="coerce")
+            if c in ("borehole_id", "from", "to"):
+                continue
+            num = to_number(df[c], notes, f"Assays: {c}")
+            if num.notna().any():  # sample numbers and remarks stay as text
+                df[c] = num
     return df.reset_index(drop=True)
 
 
@@ -351,12 +395,13 @@ def _load_tables(path: Path, name: str | None) -> Project:
             "Run `litholog template` to get a correctly laid-out workbook."
         )
 
-    tables = {t: _standardize(raw[t], t) if t in raw else empty_table(t) for t in TABLE_COLUMNS}
+    notes: list[str] = []
+    tables = {t: _standardize(raw[t], t, notes) if t in raw else empty_table(t) for t in TABLE_COLUMNS}
 
     # Boreholes present only in data tables still get a (location-less) collar row.
     known = set(tables["boreholes"]["borehole_id"])
     extra = []
-    for t in ("lithology", "construction", "water_levels", "downhole"):
+    for t in (t for t in TABLE_COLUMNS if t != "boreholes"):
         for bid in tables[t]["borehole_id"]:
             if bid not in known:
                 known.add(bid)
@@ -371,7 +416,7 @@ def _load_tables(path: Path, name: str | None) -> Project:
         leg = leg.rename(columns={"colour": "color", "fill": "color", "lithology": "name"})
         legend = legend.updated(leg.to_dict("records"))
 
-    return Project(**tables, legend=legend, name=name or path.stem)
+    return Project(**tables, legend=legend, name=name or path.stem, notes=notes)
 
 
 # ---------------------------------------------------------------------------

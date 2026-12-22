@@ -405,7 +405,7 @@ class ChemDoc(QWidget):
         elif name == 'Gibbs':
             fig = hc.gibbs(self.df)
         else:
-            fig, ax = plt.subplots(figsize=(9, 8))
+            fig, ax = plt.subplots(figsize=(10, 7.4), layout="constrained")
             if name == 'Piper':
                 t = f"Piper diagram – {self.title}" if self.title else "Piper diagram"
                 hc.piper(self.df, ax, t)

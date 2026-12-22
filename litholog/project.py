@@ -44,6 +44,7 @@ class Borehole:
     water_quality: pd.DataFrame = field(default_factory=lambda: empty_table("water_quality"))
     survey: pd.DataFrame = field(default_factory=lambda: empty_table("survey"))
     assays: pd.DataFrame = field(default_factory=lambda: empty_table("assays"))
+    fractures: pd.DataFrame = field(default_factory=lambda: empty_table("fractures"))
 
     @property
     def has_elevation(self) -> bool:
@@ -66,17 +67,49 @@ class Borehole:
         cands = [c for c in cands if pd.notna(c)]
         return float(max(cands)) if cands else 0.0
 
+    @property
+    def is_deviated(self) -> bool:
+        """True when a survey (or a collar dip) takes the hole away from vertical."""
+        sv = self.survey_table()
+        return bool(len(sv) and (sv["dip"] > -89.5).any())
+
+    def survey_table(self) -> pd.DataFrame:
+        """Survey rows with depth, dip (-90 = straight down) and azimuth.
+
+        A hole with no survey rows but a dip and azimuth in the Boreholes sheet is one straight line."""
+        sv = self.survey
+        if len(sv):
+            sv = sv.dropna(subset=["depth", "dip"])
+            return sv.assign(azimuth=sv["azimuth"].fillna(0.0))
+        dip = pd.to_numeric(self.info.get("dip"), errors="coerce")
+        if pd.isna(dip) or dip == 0:
+            return empty_table("survey")
+        azi = pd.to_numeric(self.info.get("azimuth", 0.0), errors="coerce")
+        return pd.DataFrame([{"borehole_id": self.id, "depth": 0.0, "dip": -abs(float(dip)),
+                              "azimuth": 0.0 if pd.isna(azi) else float(azi)}])
+
     def path(self, depths=None) -> np.ndarray:
-        """Compute true 3D spatial (X, Y, Z) coordinates along the borehole path."""
+        """True 3D coordinates (x, y, z) at the given measured depths.
+
+        Without ``depths``: the survey stations plus the bottom of the hole."""
         from .survey import interpolate_path, minimum_curvature
 
         x = self.x if pd.notna(self.x) else 0.0
         y = self.y if pd.notna(self.y) else 0.0
         z = self.elevation if self.has_elevation else 0.0
-        stations = minimum_curvature(x, y, z, self.survey)
+        stations = minimum_curvature(x, y, z, self.survey_table())
         if depths is None:
-            return np.array([[st.x, st.y, st.z] for st in stations])
+            depths = sorted({s.depth for s in stations} | {float(self.depth)})
         return interpolate_path(stations, depths)
+
+    @property
+    def latest_water_level(self) -> float:
+        """Depth to water of the most recent reading; NaN when there is none."""
+        wl = self.water_levels.dropna(subset=["depth"])
+        if not len(wl):
+            return np.nan
+        dated = wl[wl["date"].notna()]
+        return float((dated if len(dated) else wl).iloc[-1]["depth"])
 
 
 @dataclass
@@ -93,6 +126,7 @@ class Project:
     fractures: pd.DataFrame = field(default_factory=lambda: empty_table("fractures"))
     legend: Legend = field(default_factory=Legend)
     name: str = "LithoLog project"
+    notes: list = field(default_factory=list)  # what the reader assumed or converted, for the data check
 
     @property
     def ids(self) -> list[str]:
@@ -126,6 +160,7 @@ class Project:
             water_quality=sub(self.water_quality, "date") if len(self.water_quality) else empty_table("water_quality"),
             survey=sub(self.survey, "depth") if len(self.survey) else empty_table("survey"),
             assays=sub(self.assays, "from") if len(self.assays) else empty_table("assays"),
+            fractures=sub(self.fractures, "depth") if len(self.fractures) else empty_table("fractures"),
         )
 
     def __iter__(self):
@@ -170,23 +205,22 @@ class Project:
         from .io import write_project
         return write_project(self, path)
 
+    @property
+    def grade_columns(self) -> list[str]:
+        """Numeric columns of the Assays sheet that can be modelled."""
+        skip = {"borehole_id", "sample_id", "from", "to", "length", "mid"}
+        return [c for c in self.assays.columns if c not in skip
+                and pd.to_numeric(self.assays[c], errors="coerce").notna().any()]
+
     def load_legend(self, path):
-        from .patterns import load_legend
-        self.legend = load_legend(path)
+        from .io import load_legend
+
+        self.legend = load_legend(path, self.legend)
 
     def export_pdf_logs(self, out_path):
         from .striplog import save_striplog
-        from matplotlib.backends.backend_pdf import PdfPages
-        import matplotlib.pyplot as plt
-        from pathlib import Path
-        p = Path(out_path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        with PdfPages(p) as pdf:
-            for bh in self:
-                fig, ax = plt.subplots(figsize=(8.5, 11))
-                save_striplog(bh, ax=ax, legend=self.legend)
-                pdf.savefig(fig, bbox_inches="tight")
-                plt.close(fig)
+
+        return save_striplog(self, out_path)
 
 
 def _present(v) -> bool:
