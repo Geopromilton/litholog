@@ -24,6 +24,7 @@ from matplotlib.patches import Polygon, Rectangle  # noqa: E402
 from . import __version__  # noqa: E402
 from .patterns import Legend, draw_interval  # noqa: E402
 from .project import Borehole  # noqa: E402
+from .style import banner, publication_style  # noqa: E402
 
 PT_MM = 25.4 / 72  # one typographic point in mm
 INK = "#1E1E1E"
@@ -49,8 +50,8 @@ class Style:
     curve_w: float = 24.0
     geotech_w: float = 22.0
     max_curves: int = 3
-    font: str = "DejaVu Sans"
-    desc_size: float = 6.3
+    font: str = ""              # a font name; blank = Times New Roman
+    desc_size: float = 7.8
     project_name: str = ""
 
 
@@ -124,7 +125,15 @@ def save_striplog(bh: Borehole, legend: Legend, path, style: Style | None = None
 
 
 def _draw_page(bh, legend, s: Style, top, bottom, page_no, n_pages):
-    plt.rcParams["font.family"] = s.font
+    with publication_style():
+        if s.font:
+            plt.rcParams["font.family"] = s.font
+        fig = _page_figure(bh, legend, s, top, bottom, page_no, n_pages)
+        fig.canvas.draw()
+    return fig
+
+
+def _page_figure(bh, legend, s: Style, top, bottom, page_no, n_pages):
     pg = _Page(s)
     fig = pg.fig
 
@@ -200,11 +209,11 @@ def _draw_page(bh, legend, s: Style, top, bottom, page_no, n_pages):
     scale = (bottom - top) * 1000 / body_h
     foot = pg.axes(s.margin, s.page_h - s.margin - s.footer_h, usable, s.footer_h)
     foot.text(0, s.footer_h * 0.6, f"LithoLog {__version__} · open-source borehole logging",
-              fontsize=5.5, color="#777777", va="center")
+              fontsize=7, color="#777777", va="center")
     foot.text(0.5, s.footer_h * 0.6, f"Vertical scale ≈ 1:{_round_scale(scale):,}",
-              fontsize=5.5, color="#777777", va="center", ha="center")
+              fontsize=7, color="#777777", va="center", ha="center")
     foot.text(1, s.footer_h * 0.6, f"Page {page_no} of {n_pages}",
-              fontsize=5.5, color="#777777", va="center", ha="right")
+              fontsize=7, color="#777777", va="center", ha="right")
     return fig
 
 
@@ -216,12 +225,8 @@ def _round_scale(v):
 def _header(pg: _Page, bh: Borehole, s: Style, page_no, n_pages):
     w = s.page_w - 2 * s.margin
     ax = pg.axes(s.margin, s.margin, w, s.header_h, xlim=(0, w))
-    ax.add_patch(Rectangle((0, 0), w, s.header_h, facecolor="white", edgecolor=INK, lw=0.8))
-    ax.add_patch(Rectangle((0, 0), w, 10, facecolor=ACCENT, edgecolor=INK, lw=0.8))
-    ax.text(3, 5, "BOREHOLE LOG", color="white", fontsize=9, fontweight="bold", va="center")
-    ax.text(w / 2, 5, bh.id, color="white", fontsize=13, fontweight="bold", va="center", ha="center")
-    if s.project_name:
-        ax.text(w - 3, 5, s.project_name, color="white", fontsize=7.5, va="center", ha="right")
+    head = pg.axes(s.margin, s.margin, w, 9)
+    banner(head, w, 9, "Borehole log", bh.id, s.project_name, 15)
 
     fields = []
     if pd.notna(bh.x) and pd.notna(bh.y):
@@ -231,7 +236,7 @@ def _header(pg: _Page, bh: Borehole, s: Style, page_no, n_pages):
     fields.append(("Total depth", f"{bh.depth:g} m bgl"))
     wl = bh.water_levels.dropna(subset=["depth"])
     if len(wl):
-        last = wl.iloc[-1]
+        last = wl.sort_values("date", na_position="first", kind="stable").iloc[-1]
         date = f" ({last['date']:%d-%m-%Y})" if pd.notna(last["date"]) else ""
         fields.append(("Water level", f"{last['depth']:g} m bgl{date}"))
     for k, v in bh.info.items():
@@ -244,8 +249,8 @@ def _header(pg: _Page, bh: Borehole, s: Style, page_no, n_pages):
     for i, (k, v) in enumerate(fields[: cols * rows]):
         c, r = divmod(i, rows)
         yy = 14 + r * 5.6
-        ax.text(3 + c * cw, yy, f"{k}:", fontsize=6, color="#555555", va="center")
-        ax.text(3 + c * cw + 25, yy, _clip(v, 34), fontsize=6.6, color=INK, va="center")
+        ax.text(3 + c * cw, yy, f"{k}:", fontsize=8, color="#555555", va="center")
+        ax.text(3 + c * cw + 25, yy, _clip(v, 30), fontsize=8.4, color=INK, va="center")
 
 
 def _num(v):
@@ -268,7 +273,7 @@ def _track_title(ax, key, bh, s):
         label = p + (f"\n({unit.iloc[0]})" if len(unit) else "")
     else:
         label = titles.get(key, key)
-    ax.text(0.5, h / 2, label, ha="center", va="center", fontsize=6.3, fontweight="bold",
+    ax.text(0.5, h / 2, label, ha="center", va="center", fontsize=8, fontweight="bold",
             color=INK, linespacing=1.1)
 
 
@@ -287,10 +292,10 @@ def _spt_track(ax, bh, top, bottom):
             continue
         val = min(float(r[col]), 60.0)
         ax.barh((f + t) / 2, val, height=max(0.4, t - f), left=0, color="#E67E22", edgecolor="#B95C00", lw=0.6, alpha=0.85)
-        ax.text(val + 1.5, (f + t) / 2, f"{int(r[col])}", va="center", fontsize=5.5, color=INK)
+        ax.text(val + 1.5, (f + t) / 2, f"{int(r[col])}", va="center", fontsize=7, color=INK)
     ax.set_xlim(0, 60)
     ax.set_xticks([0, 20, 40, 60])
-    ax.tick_params(labelsize=5, length=2)
+    ax.tick_params(labelsize=6.6, length=2)
 
 
 def _rqd_track(ax, bh, top, bottom):
@@ -314,10 +319,10 @@ def _rqd_track(ax, bh, top, bottom):
             rqd_val = min(100.0, float(r["rqd"]))
             col = "#5CB85C" if rqd_val >= 75 else ("#F0AD4E" if rqd_val >= 50 else "#D9534F")
             ax.barh(mid, rqd_val, height=h * 0.75, left=0, color=col, edgecolor="#333333", lw=0.5, alpha=0.8)
-            ax.text(rqd_val + 2, mid, f"{int(rqd_val)}%", va="center", fontsize=5, color=INK)
+            ax.text(rqd_val + 2, mid, f"{int(rqd_val)}%", va="center", fontsize=6.6, color=INK)
     ax.set_xlim(0, 100)
     ax.set_xticks([0, 50, 100])
-    ax.tick_params(labelsize=5, length=2)
+    ax.tick_params(labelsize=6.6, length=2)
 
 
 def _depth_track(ax, ticks, step, top, bottom, label_fn):
@@ -327,7 +332,7 @@ def _depth_track(ax, ticks, step, top, bottom, label_fn):
     for t in ticks:
         ax.plot([0.62, 1], [t, t], color=INK, lw=0.6)
         va = "top" if abs(t - top) < 1e-9 else "bottom" if abs(t - bottom) < 1e-9 else "center"
-        ax.text(0.57, t, f"{label_fn(t):g}", ha="right", va=va, fontsize=5.6, color=INK)
+        ax.text(0.57, t, f"{label_fn(t):g}", ha="right", va=va, fontsize=7.4, color=INK)
 
 
 def _lith_track(ax, bh, legend, top, bottom):
@@ -350,7 +355,7 @@ def _desc_track(pg, ax, bh, legend, top, bottom, s: Style, width_mm, y_body, bod
     to_mm = lambda d: (d - top) / (bottom - top) * body_h  # noqa: E731
 
     line_h = s.desc_size * PT_MM * 1.22
-    chars = max(10, int((width_mm - 7) / (s.desc_size * PT_MM * 0.55)))
+    chars = max(10, int((width_mm - 7) / (s.desc_size * PT_MM * 0.44)))
     items = []
     for _, r in bh.lithology.iterrows():
         f, t = r["from"], r["to"]
@@ -368,7 +373,7 @@ def _desc_track(pg, ax, bh, legend, top, bottom, s: Style, width_mm, y_body, bod
     gap = 0.6
     tops = []
     for mid, h, _, _ in items:
-        t = max(mid - h / 2, (tops[-1][1] + gap) if tops else 0.5)
+        t = max(mid - h / 2, (tops[-1][1] + gap) if tops else 1.4)
         tops.append([t, t + h])
     limit = body_h - 0.5
     for i in range(len(tops) - 1, -1, -1):
@@ -463,7 +468,7 @@ def _well_track(ax, bh, top, bottom):
         ax.add_patch(Polygon([[-0.12, d - tri_h], [0.12, d - tri_h], [0, d]], closed=True,
                              facecolor=WATER, edgecolor="none", alpha=alpha, zorder=6))
         if i == 0:
-            ax.text(0.2, d + tri_h * 0.3, f"{d:g}", fontsize=5.5, color=WATER, ha="left", va="top",
+            ax.text(0.2, d + tri_h * 0.3, f"{d:g}", fontsize=7, color=WATER, ha="left", va="top",
                     zorder=6, bbox=dict(facecolor="white", edgecolor="none", pad=0.4, alpha=0.85))
 
 
@@ -482,18 +487,18 @@ def _curve_track(ax, bh, param, color):
         style.update(marker="o", ms=1.8)
     ax.plot(d["value"], d["depth"], **style)
     ymin, ymax = ax.get_ylim()
-    ax.text(lo, ymax, f"{lo:g}", fontsize=5, color=color, ha="left", va="bottom",
+    ax.text(lo, ymax, f"{lo:g}", fontsize=6.6, color=color, ha="left", va="bottom",
             transform=ax.transData, clip_on=False)
-    ax.text(hi, ymax, f"{hi:g}", fontsize=5, color=color, ha="right", va="bottom",
+    ax.text(hi, ymax, f"{hi:g}", fontsize=6.6, color=color, ha="right", va="bottom",
             transform=ax.transData, clip_on=False)
 
 
 def _legend(pg: _Page, bh, legend, s: Style, y):
-    """Lithologies used in this log, then well symbols, in a 4 x 4 grid."""
+    """Lithologies used in this log, then well symbols, three to a row."""
     w = s.page_w - 2 * s.margin
     ax = pg.axes(s.margin, y, w, s.legend_h, xlim=(0, w))
     ax.add_patch(Rectangle((0, 0), w, s.legend_h, facecolor="white", edgecolor=INK, lw=0.6))
-    ax.text(2, 3, "Legend", fontsize=6.8, fontweight="bold", va="center", color=INK)
+    ax.text(2, 3, "Legend", fontsize=8.5, fontweight="bold", va="center", color=INK)
 
     items = [("lith", c) for c in dict.fromkeys(c for c in bh.lithology["code"] if c)]
     if len(bh.water_levels.dropna(subset=["depth"])):
@@ -504,15 +509,15 @@ def _legend(pg: _Page, bh, legend, s: Style, y):
         if e in elems:
             items.append((e, label))
 
-    cols, rows = 4, 4
+    cols, rows = 3, 5
     if len(items) > cols * rows:  # keep every lithology; drop well symbols first
         liths = [i for i in items if i[0] == "lith"]
         items = (liths + [i for i in items if i[0] != "lith"])[: cols * rows]
     cw = (w - 4) / cols
-    sw, sh = 9.0, 4.2
+    sw, sh = 9.0, 3.3
     for i, (kind, val) in enumerate(items):
         r, c = divmod(i, cols)
-        x0, y0 = 2 + c * cw, 6 + r * 5.2
+        x0, y0 = 2 + c * cw, 5.5 + r * 4.2
         sx = x0 + sw / 2
         label = val
         if kind == "lith":
@@ -533,4 +538,4 @@ def _legend(pg: _Page, bh, legend, s: Style, y):
         elif kind == "seal":
             ax.add_patch(Rectangle((x0, y0), sw, sh, facecolor="#9E9E9E", edgecolor=INK,
                                    lw=0.4, hatch="xxxx"))
-        ax.text(x0 + sw + 1.5, y0 + sh / 2, _clip(label, 34), fontsize=5.8, va="center", color=INK)
+        ax.text(x0 + sw + 1.5, y0 + sh / 2, _clip(label, 44), fontsize=7.4, va="center", color=INK)

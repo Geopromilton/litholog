@@ -18,6 +18,7 @@ from . import __version__  # noqa: E402
 from .correlate import panel, units  # noqa: E402
 from .patterns import Legend, draw_interval, draw_polygon  # noqa: E402
 from .project import Project  # noqa: E402
+from .style import banner, paper  # noqa: E402
 
 INK = "#1E1E1E"
 ACCENT = "#1F3A5F"
@@ -112,6 +113,7 @@ def contact_edges(polys, tol=1e-6):
     return out
 
 
+@paper(1.5)
 def section_figure(project: Project, line: SectionLine, legend: Legend | None = None,
                    ve: float | None = None, page: str = "A3", title: str = "",
                    datum: str = "elevation", scale: float = 25.0):
@@ -128,14 +130,7 @@ def section_figure(project: Project, line: SectionLine, legend: Legend | None = 
 
     # Title bar
     tax = axes_mm(m, m, W - 2 * m, title_h)
-    tax.set_xlim(0, W - 2 * m), tax.set_ylim(title_h, 0), tax.set_axis_off()
-    tax.add_patch(Rectangle((0, 0), W - 2 * m, title_h, facecolor=ACCENT))
-    tax.text(4, title_h / 2, "GEOLOGICAL CROSS-SECTION", color="white", fontsize=10,
-             fontweight="bold", va="center")
-    tax.text((W - 2 * m) / 2, title_h / 2, line.name, color="white", fontsize=14,
-             fontweight="bold", va="center", ha="center")
-    if title:
-        tax.text(W - 2 * m - 4, title_h / 2, title, color="white", fontsize=8.5, va="center", ha="right")
+    banner(tax, W - 2 * m, title_h, "Geological cross-section", line.name, title)
 
     # Main section axes (mm box)
     bx, by = m + 16, m + title_h + 10

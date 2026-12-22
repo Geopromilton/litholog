@@ -29,7 +29,7 @@ LIMITS = "Limits table"
 GROUP_NAMES = {"sample": "Sample", "borehole_id": "Borehole", "year": "Year"}
 PLAIN = {"ph": "pH", "ec": "EC", "tds": "TDS", "hardness": "Hardness", "f": "Fluoride", "no3": "Nitrate",
          "cl": "Chloride", "so4": "Sulphate", "na": "Sodium", "ca": "Calcium", "mg": "Magnesium",
-         "hco3": "Bicarbonate", "k": "Potassium", "ewqi": "EWQI", "iwqi": "IWQI"}
+         "hco3": "Bicarbonate", "k": "Potassium", "ewqi": "EWQI", "iwqi": "IWQI", "stiff": "Stiff diagrams"}
 
 
 class ChemDoc(QWidget):

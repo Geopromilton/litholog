@@ -17,6 +17,7 @@ from . import __version__  # noqa: E402
 from .correlate import panel, units  # noqa: E402
 from .patterns import Legend  # noqa: E402
 from .project import Project  # noqa: E402
+from .style import paper  # noqa: E402
 
 ACCENT = "#1F3A5F"
 
@@ -67,13 +68,14 @@ def network_edges(project: Project, ids=None, method: str = "mst", max_factor: f
     return [(names[i], names[j]) for i, j in sorted(keep)]
 
 
+@paper(1.6)
 def fence_figure(project: Project, edges, legend: Legend | None = None, ve: float | None = None,
                  azim: float = -60, elev: float = 28, title: str = "", datum: str = "elevation",
                  scale: float = 25.0, labels: bool = True):
     legend = legend or project.legend
     W, H = 420.0, 297.0
     fig = plt.figure(figsize=(W / 25.4, H / 25.4))
-    ax = fig.add_axes([0.0, 0.04, 0.8, 0.86], projection="3d")
+    ax = fig.add_axes([-0.04, 0.0, 0.88, 0.95], projection="3d")
 
     ids = list(dict.fromkeys([i for e in edges for i in e]))
     holes = {i: project.borehole(i) for i in ids}
@@ -128,7 +130,7 @@ def fence_figure(project: Project, edges, legend: Legend | None = None, ve: floa
         axis.pane.set_facecolor((0.97, 0.97, 0.97, 1))
         axis._axinfo["grid"]["color"] = (0.85, 0.85, 0.85, 1)
 
-    fig.text(0.02, 0.965, "FENCE DIAGRAM", fontsize=12, fontweight="bold", color=ACCENT, va="center")
+    fig.text(0.02, 0.965, "Fence diagram", fontsize=12, fontweight="bold", color=ACCENT, va="center")
     if title:
         fig.text(0.98, 0.965, title, fontsize=9, color=ACCENT, va="center", ha="right")
     fig.text(0.02, 0.935, f"{len(edges)} panels · {len(ids)} boreholes · vertical exaggeration ×{ve:g} · "

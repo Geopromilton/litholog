@@ -15,6 +15,7 @@ from matplotlib.patches import Rectangle  # noqa: E402
 
 from . import __version__  # noqa: E402
 from .grid import Grid, attribute_label  # noqa: E402
+from .style import banner, halo, paper  # noqa: E402
 
 ACCENT = "#1F3A5F"
 INK = "#1E1E1E"
@@ -33,11 +34,12 @@ def nice_levels(lo, hi, target=12):
     return np.arange(math.floor(lo / step) * step, hi + step, step)
 
 
+@paper(1.6)
 def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: str = "idw",
                title: str = "", page: str = "A3", arrows: bool | None = None, all_xy=None):
     W, H = PAGES.get(page.upper(), PAGES["A3"])
     fig = plt.figure(figsize=(W / 25.4, H / 25.4))
-    m, title_h, side_w = 12.0, 14.0, 70.0
+    m, title_h, side_w = 12.0, 14.0, 84.0
     kind = attr.partition(":")[0]
     name, unit = attribute_label(attr, legend)
 
@@ -45,16 +47,10 @@ def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: s
         return fig.add_axes([x / W, 1 - (y + h) / H, w / W, h / H])
 
     tax = axes_mm(m, m, W - 2 * m, title_h)
-    tax.set_xlim(0, W - 2 * m), tax.set_ylim(title_h, 0), tax.set_axis_off()
-    tax.add_patch(Rectangle((0, 0), W - 2 * m, title_h, facecolor=ACCENT))
-    tax.text(4, title_h / 2, "CONTOUR MAP", color="white", fontsize=10, fontweight="bold", va="center")
-    tax.text((W - 2 * m) / 2, title_h / 2, f"{name} ({unit})", color="white", fontsize=13,
-             fontweight="bold", va="center", ha="center")
-    if title:
-        tax.text(W - 2 * m - 4, title_h / 2, title, color="white", fontsize=8.5, va="center", ha="right")
+    banner(tax, W - 2 * m, title_h, "Contour map", f"{name} ({unit})", title)
 
     by = m + title_h + 6
-    bw, bh = W - 2 * m - side_w - 20, H - by - m - 14
+    bw, bh = W - 2 * m - side_w - 20, H - by - m - 22
     ax = axes_mm(m + 14, by, bw, bh)
     X, Y = grid.mesh()
     Z = np.ma.masked_invalid(grid.z)
@@ -68,19 +64,15 @@ def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: s
     ax.clabel(cs, levels=[lv for lv in cs.levels if np.isclose(major, lv).any()], fontsize=6,
               fmt=lambda v: f"{v:g}", inline_spacing=2)
 
-    quiver = None
     if arrows is None:
         arrows = kind == "water"
-    if arrows:  # groundwater flow: down the hydraulic gradient
+    flow = []
+    if arrows:  # groundwater flow lines: down the hydraulic gradient
         gy_, gx_ = np.gradient(grid.z, grid.cell)
-        step = max(1, len(grid.x) // 18)
-        sl = (slice(None, None, step), slice(None, None, step))
-        u, v = -gx_[sl], -gy_[sl]
-        mag = np.hypot(u, v)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            u, v = u / mag, v / mag
-        quiver = ax.quiver(X[sl], Y[sl], u, v, color="#0B3C5D", scale=30, width=0.0022, headwidth=4,
-                           zorder=3)
+        before = set(ax.patches)
+        lines = ax.streamplot(grid.x, grid.y, np.ma.masked_invalid(-gx_), np.ma.masked_invalid(-gy_), color="#0B3C5D",
+                              linewidth=0.9, density=0.9, arrowsize=1.1, zorder=3).lines
+        flow = [lines] + [p for p in ax.patches if p not in before]
 
     # Boreholes: data points labelled with values; holes without a value as open circles
     if all_xy is not None:
@@ -89,15 +81,13 @@ def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: s
     fs = 5.5 if len(good) <= 80 else 4.5
     for _, r in good.iterrows():
         ax.annotate(f"{r['value']:.1f}", (r["x"], r["y"]), xytext=(2.5, 2.5), textcoords="offset points",
-                    fontsize=fs, color=INK, zorder=6,
-                    bbox=dict(facecolor="white", edgecolor="none", pad=0.3, alpha=0.7))
+                    fontsize=fs, color=INK, zorder=6, path_effects=halo())
     # Smooth map edge: clip the contours to the convex hull of the data boreholes.
     from .grid import _nearly_collinear
 
     if grid.boundary is not None:  # clip to the study-area boundary
-        for artist in (cf, cs, quiver):
-            if artist is not None:
-                artist.set_clip_path(grid.boundary.patch(ax))
+        for artist in (cf, cs, *flow):
+            artist.set_clip_path(grid.boundary.patch(ax))
         ax.add_patch(grid.boundary.patch(ax, facecolor="none", edgecolor="#8B0000", lw=1.1, zorder=3.5))
     elif len(good) >= 3 and np.isnan(grid.z).any() and not _nearly_collinear(good["x"], good["y"]):
         from matplotlib.patches import Polygon as MplPolygon
@@ -106,9 +96,8 @@ def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: s
         pts = good[["x", "y"]].to_numpy(float)
         hull = pts[ConvexHull(pts).vertices]
         clip = MplPolygon(hull, closed=True, transform=ax.transData)
-        for artist in (cf, cs, quiver):
-            if artist is not None:
-                artist.set_clip_path(clip)
+        for artist in (cf, cs, *flow):
+            artist.set_clip_path(clip)
         ax.add_patch(MplPolygon(hull, closed=True, facecolor="none", edgecolor="#555555",
                                 lw=0.6, ls=(0, (3, 2)), zorder=3))
     x0, x1, y0, y1 = grid.extent
@@ -119,7 +108,7 @@ def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: s
     ax.tick_params(labelsize=6.5)
     ax.set_xlabel("Easting / X (m)", fontsize=8)
     ax.set_ylabel("Northing / Y (m)", fontsize=8)
-    ax.grid(True, color="#FFFFFF", lw=0.3, alpha=0.6, zorder=2.5)
+    ax.grid(True, color="#FFFFFF", lw=0.3, alpha=0.6, zorder=1.5)
     _north_arrow(ax)
     _scale_bar(ax, x1 - x0)
 
@@ -156,15 +145,15 @@ def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: s
         lines.append(("Volume (isopach)", f"{vol / 1e6:,.1f} MCM"))
     info.text(0, 0.02, "Summary", fontsize=8, fontweight="bold", va="top")
     for i, (k, v) in enumerate(lines):
-        yy = 0.12 + i * 0.075
+        yy = 0.13 + i * 0.085
         info.text(0, yy, k, fontsize=6.5, color="#555555", va="top")
-        info.text(0.48, yy, v, fontsize=6.5, color=INK, va="top")
-    note = "Arrows: groundwater flow direction (down gradient)" if arrows else ""
+        info.text(0.5, yy, v, fontsize=6.5, color=INK, va="top")
+    note = "Lines with arrows: groundwater flow, down gradient" if arrows else ""
     if n_ok < n_all:
         note += ("\n" if note else "") + "Open circles: boreholes without this value"
     if grid.boundary is not None:
         note += ("\n" if note else "") + f"Red line: study-area boundary ({grid.boundary.name})"
-    info.text(0, 0.15 + len(lines) * 0.075, note, fontsize=6, color="#555555", va="top")
+    info.text(0, 0.17 + len(lines) * 0.085, note, fontsize=6, color="#555555", va="top")
 
     fax = axes_mm(m, H - m - 5, W - 2 * m, 5)
     fax.set_axis_off()

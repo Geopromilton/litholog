@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from .correlate import units
+from .style import NAVY, halo, paper
 
 METHODS = {
     "horizons_custom": "Horizons · your settings",
@@ -233,110 +234,103 @@ def distance_grid(project, boundary=None, cell=None):
     return gx, gy, np.where(inside, d.reshape(X.shape), np.nan)
 
 
+@paper()
 def report_figure(per_hole, summary, per_unit, dist, legend, title="", target=None, boundary=None, volumes=None):
-    """One-page A3 validation sheet."""
-    import matplotlib
-
-    matplotlib.use("Agg")
+    """One-page validation sheet: four panels and a summary."""
     import matplotlib.pyplot as plt
 
-    from .typeface import use_in_matplotlib
-
-    use_in_matplotlib()
-    navy = "#1F3A5F"
-    head = dict(fontsize=11, fontweight="bold", color=navy, loc="left")
-    fig = plt.figure(figsize=(420 / 25.4, 297 / 25.4))
-    fig.text(0.04, 0.955, f"MODEL VALIDATION{' - ' + title if title else ''}", fontsize=16, fontweight="bold",
-             color=navy)
-    n = per_hole["borehole_id"].nunique()
-    fig.text(0.04, 0.925, f"Leave-one-out cross-validation: each of {n} boreholes hidden in turn and predicted "
-             "from the others", fontsize=10, color="#444444")
     ms = list(summary["method"])
     labels = [METHODS.get(m, m) for m in ms]
-    palette = {"horizons_custom": "#C0392B", "horizons_idw": "#2E6F9E", "horizons_kriging": "#5FA8D3",
-               "voxel": "#E0A458", "nearest": "#9AA3AF"}
+    palette = {"horizons_custom": "#B2182B", "horizons_idw": "#1B7837", "horizons_kriging": "#2166AC",
+               "voxel": "#E08214", "nearest": "#9AA3AF"}
     colors = [palette.get(m, "#777777") for m in ms]
-
-    ax = fig.add_axes([0.13, 0.56, 0.2, 0.3])
-    ax.barh(labels[::-1], summary["match_mean"][::-1], color=colors[::-1])
-    for k, (v, lo) in enumerate(zip(summary["match_mean"][::-1], summary["match_p10"][::-1])):
-        ax.text(v + 1, k, f"{v:.0f} %  (worst 10 %: {lo:.0f} %)", va="center", fontsize=8)
-    ax.set_xlim(0, 125)
-    ax.set_xlabel("Depth logged correctly (%)", fontsize=9)
-    ax.set_title("a) Lithology match by method", **head)
-    ax.tick_params(labelsize=8)
-
     tgt = target or per_unit.groupby("code")["occurrences"].sum().idxmax()
-    ax = fig.add_axes([0.07, 0.12, 0.24, 0.32])
+    best = summary.sort_values("match_mean").iloc[-1]["method"]
+    name = legend.get(tgt).name
+    fig = plt.figure(figsize=(9.8, 11.2), layout="constrained")
+    grid = fig.add_gridspec(3, 2, height_ratios=(0.9, 1.15, 0.36))
+    head = dict(fontsize=11, pad=6)
+
+    ax = fig.add_subplot(grid[0, 0])
+    y = np.arange(len(ms))[::-1]
+    ax.barh(y, summary["match_mean"], color=colors, ec="black", lw=0.5, height=0.66)
+    ax.plot(summary["match_p10"], y, ls="", marker="|", ms=16, mew=2, color="black", label="Worst tenth of the boreholes")
+    for k, v in zip(y, summary["match_mean"]):
+        ax.text(101.5, k, f"{v:.0f} %", va="center", fontsize=9.5, fontweight="bold")
+    ax.set_yticks(y, [lb.replace(" · ", "\n").replace(" (", "\n(") for lb in labels], fontsize=8.5)
+    ax.set_xlim(0, 100)
+    ax.set_xlabel("Depth predicted correctly (%)")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.17), frameon=False, fontsize=8.5)
+    ax.set_title("(a) Lithology match by method", **head)
+
+    ax = fig.add_subplot(grid[0, 1])
     pu = per_unit[per_unit["code"] == tgt].set_index("method").reindex(ms)
     x = np.arange(len(ms))
-    ax.bar(x - 0.2, pu["detection_pct"], 0.4, color=colors, label="Detected (%)")
-    ax2 = ax.twinx()
-    ax2.bar(x + 0.2, pu["top_mae_m"], 0.4, color=colors, alpha=0.45, hatch="//", label="Top depth error (m)")
-    ax.set_xticks(x, [lb.split(" (")[0].replace(" · ", "\n") for lb in labels], fontsize=7)
-    ax.set_ylim(0, 110)
-    ax.set_ylabel("Occurrences detected (%)", fontsize=8)
-    ax2.set_ylabel("Top depth error when found (m) - hatched bars", fontsize=8)
-    ax.set_title(f"b) {legend.get(tgt).name}: detection and depth", **head)
-    ax.tick_params(labelsize=8)
-    ax2.tick_params(labelsize=8)
+    ax.bar(x, pu["detection_pct"], 0.62, color=colors, ec="black", lw=0.5)
+    for k, (d, e) in enumerate(zip(pu["detection_pct"], pu["top_mae_m"])):
+        if np.isfinite(d):
+            ax.text(k, d + 2, f"{d:.0f} %" + (f"\ntop off {e:.1f} m" if np.isfinite(e) else ""), ha="center", va="bottom",
+                    fontsize=8.5)
+    ax.set_xticks(x, [lb.split(" (")[0].replace(" · ", "\n").replace("Nearest b", "Nearest\nb") for lb in labels], fontsize=8.5)
+    ax.set_ylim(0, 128)
+    ax.set_yticks(range(0, 101, 20))
+    ax.set_ylabel("Occurrences found at a hidden borehole (%)")
+    ax.set_title(f"(b) {name}", **head)
 
-    best = summary.sort_values("match_mean").iloc[-1]["method"]
-    ut = per_unit[per_unit["code"] == tgt].set_index("method")
-    best_t = ut["detection_pct"].idxmax()
     ph = per_hole[per_hole["method"] == best]
-    ax = fig.add_axes([0.38, 0.12, 0.27, 0.74])
+    ax = fig.add_subplot(grid[1, 0])
     if boundary is not None:
-        ax.add_patch(boundary.patch(ax, facecolor="none", edgecolor="#8B0000", lw=1))
-    sc = ax.scatter(ph["x"], ph["y"], c=ph["match_pct"], cmap="RdYlGn", vmin=0, vmax=100, s=70, edgecolor="k",
-                    lw=0.5, zorder=3)
-    for _, r in ph.iterrows():
-        ax.annotate(str(r["borehole_id"]), (r["x"], r["y"]), xytext=(4, 4), textcoords="offset points",
-                    fontsize=6, color="#333333")
-    ax.set_aspect("equal")
-    ax.ticklabel_format(useOffset=False, style="plain")
-    ax.tick_params(labelsize=7)
-    cb = fig.colorbar(sc, ax=ax, shrink=0.6, pad=0.02)
-    cb.set_label("Depth logged correctly (%)", fontsize=8)
-    ax.set_title("c) Accuracy at each borehole · " + METHODS.get(best, best), **head)
+        ax.add_patch(boundary.patch(ax, facecolor="none", edgecolor="black", lw=1))
+    sc = ax.scatter(ph["x"], ph["y"], c=ph["match_pct"], cmap="RdYlGn", vmin=0, vmax=100, s=60, edgecolor="black",
+                    lw=0.6, zorder=3)
+    if len(ph) <= 60:
+        for _, r in ph.iterrows():
+            ax.annotate(f"{r['borehole_id']}\n{r['match_pct']:.0f}", (r["x"], r["y"]), xytext=(6, 0),
+                        textcoords="offset points", fontsize=7, va="center", path_effects=halo())
+    ax.margins(0.14)
+    cb = fig.colorbar(sc, ax=ax, location="bottom", shrink=0.8, pad=0.02)
+    cb.set_label("Depth predicted correctly (%)")
+    ax.set_title("(c) Accuracy at each borehole: " + METHODS.get(best, best).replace(" · ", ", ").split(" (")[0], **head)
 
-    ax = fig.add_axes([0.71, 0.5, 0.23, 0.36])
+    ax2 = fig.add_subplot(grid[1, 1])
     gx, gy, d = dist
-    im = ax.imshow(d / 1000, origin="lower", extent=(gx[0], gx[-1], gy[0], gy[-1]), cmap="magma_r")
+    km = np.nanmax(d) >= 1000
+    im = ax2.imshow(d / (1000 if km else 1), origin="lower", extent=(gx[0], gx[-1], gy[0], gy[-1]), cmap="YlOrRd")
     b = per_hole.drop_duplicates("borehole_id")
-    ax.scatter(b["x"], b["y"], s=6, c="#4FA3E0", edgecolor="none")
+    ax2.scatter(b["x"], b["y"], s=14, c="#2166AC", edgecolor="white", lw=0.5)
     if boundary is not None:
-        ax.add_patch(boundary.patch(ax, facecolor="none", edgecolor="#8B0000", lw=0.8))
-    ax.set_aspect("equal")
-    ax.ticklabel_format(useOffset=False, style="plain")
-    ax.tick_params(labelsize=6)
-    cb = fig.colorbar(im, ax=ax, shrink=0.8, pad=0.02)
-    cb.set_label("Distance to nearest borehole (km)", fontsize=8)
-    ax.set_title("d) Distance to nearest borehole", **head)
+        ax2.add_patch(boundary.patch(ax2, facecolor="none", edgecolor="black", lw=0.8))
+    cb = fig.colorbar(im, ax=ax2, location="bottom", shrink=0.8, pad=0.02)
+    cb.set_label(f"Distance to the nearest borehole ({'km' if km else 'm'})")
+    ax2.set_title("(d) Data support", **head)
+    for a in (ax, ax2):
+        a.set_aspect("equal")
+        a.ticklabel_format(useOffset=False, style="plain")
+        a.locator_params(nbins=4)
+        a.tick_params(labelsize=7.5)
 
-    ax = fig.add_axes([0.71, 0.08, 0.26, 0.34])
+    ax = fig.add_subplot(grid[2, :])
     ax.set_axis_off()
     s = summary.set_index("method")
-    base = s.loc["nearest", "match_mean"] if "nearest" in s.index else np.nan
+    ut = per_unit[per_unit["code"] == tgt].set_index("method")
+    best_t = ut["detection_pct"].idxmax() if ut["detection_pct"].notna().any() else best
     dd = d[np.isfinite(d)]
-    lines = ["Overall best: " + METHODS.get(best, best),
-             f"   {s.loc[best, 'match_mean']:.0f} % of drilled depth predicted correctly",
-             f"   (nearest-borehole baseline: {base:.0f} %)" if base == base else "",
-             f"{legend.get(tgt).name}: best {METHODS.get(best_t, best_t)}",
-             f"   {ut.loc[best_t, 'detection_pct']:.0f} % of occurrences found at a hidden borehole,",
-             f"   top depth off by {ut.loc[best_t, 'top_mae_m']:.1f} m on average when found",
-             f"Data support: {100 * (dd <= 1000).mean():.0f} % of the area within 1 km of a borehole,",
-             f"   {100 * (dd > 2000).mean():.0f} % more than 2 km away",
-             "",
-             "How to read: each borehole was hidden and predicted from",
-             "the others. Far from boreholes (dark in d) the model is",
-             "extrapolated and less reliable than these scores."]
+    plain = lambda m: METHODS.get(m, m).replace(" · ", ", ").split(" (")[0]  # noqa: E731
+    lines = [f"Best overall: {plain(best)}, {s.loc[best, 'match_mean']:.0f} % of the drilled depth predicted correctly"
+             + (f" (copying the nearest borehole gives {s.loc['nearest', 'match_mean']:.0f} %)." if "nearest" in s.index
+                and best != "nearest" else "."),
+             f"{name}: {plain(best_t)} finds {ut.loc[best_t, 'detection_pct']:.0f} % of its occurrences, with the top off "
+             f"by {ut.loc[best_t, 'top_mae_m']:.1f} m on average.",
+             f"{100 * (dd <= 1000).mean():.0f} % of the area lies within 1 km of a borehole and "
+             f"{100 * (dd > 2000).mean():.0f} % is more than 2 km away, where the model is less reliable than these scores."]
     if volumes is not None and tgt in set(volumes["code"]):
         v = volumes.set_index("code").loc[tgt]
-        lines[8:8] = [f"{legend.get(tgt).name} volume: {v['min_mcm']:,.0f}-{v['max_mcm']:,.0f} MCM",
-                      f"   across methods (spread {v['spread_pct']:.0f} %)", ""]
-    ax.set_title("e) Summary", **head)
-    ax.text(0, 0.97, "\n".join(lines), va="top", fontsize=9, color="#222222", linespacing=1.55)
+        lines.insert(2, f"{name} volume across the methods: {v['min_mcm']:,.0f} to {v['max_mcm']:,.0f} MCM "
+                        f"(spread {v['spread_pct']:.0f} %).")
+    n = per_hole["borehole_id"].nunique()
+    ax.text(0.01, 0.98, f"Each of the {n} boreholes was hidden in turn and predicted from the others.\n"
+            + "\n".join(lines), va="top", fontsize=10, linespacing=1.6, transform=ax.transAxes)
+    fig.suptitle(f"Model validation{': ' + title if title else ''}", fontsize=13, fontweight="bold", color=NAVY)
     return fig
 
 
@@ -366,7 +360,7 @@ def validation_report(project, out, methods=None, boundary=None, target=None, ti
         files.append(out / "volumes_by_method.csv")
     fig = report_figure(per_hole, summary, units_tab, dist, project.legend, title, target, boundary, vol)
     for ext in ("pdf", "png"):
-        fig.savefig(out / f"validation.{ext}", dpi=200)
+        fig.savefig(out / f"validation.{ext}", dpi=700)
         files.append(out / f"validation.{ext}")
     plt.close(fig)
     return {"summary": summary, "per_unit": units_tab, "per_hole": per_hole, "volumes": vol, "files": files}

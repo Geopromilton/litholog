@@ -23,6 +23,9 @@ LABELS = {"ph": "pH", "ec": "EC (µS/cm)", "tds": "TDS (mg/L)", "hardness": "Har
 SHORT = {"hardness": "Hardness", "ph": "pH", "tds": "TDS", "hco3": "HCO$_3$", "so4": "SO$_4$", "no3": "NO$_3$"}
 
 
+MAP_HEADINGS = {"stiff": "Stiff diagrams of the wells"}
+
+
 def _message(text, title=""):
     fig, ax = plt.subplots(figsize=(8, 4), layout="constrained")
     ax.text(0.5, 0.5, text, ha="center", va="center", wrap=True, fontsize=10)
@@ -324,7 +327,7 @@ MAP_PARAMETERS = ("ewqi", "iwqi", "f", "no3", "tds", "hardness", "cl", "so4", "n
 def mappable(df: pd.DataFrame) -> list[str]:
     """Parameters of ``df`` that ``quality_map`` can show."""
     v = _map_values(df)
-    return [p for p in MAP_PARAMETERS if v[p].notna().sum() >= 1]
+    return [p for p in MAP_PARAMETERS if v[p].notna().sum() >= 1] + (["stiff"] if hc._parts(df)["ok"].any() else [])
 
 
 def _map_values(df):
@@ -347,14 +350,13 @@ def quality_map(project, df: pd.DataFrame, parameter: str = "ewqi", title: str =
 
     from .grid import interpolate, leave_one_out, make_axes
 
+    if parameter == "stiff":
+        return stiff_map(project, df, title, boundary)
     if parameter not in MAP_PARAMETERS:
         raise ValueError(f"'{parameter}' cannot be mapped (choose from {', '.join(MAP_PARAMETERS)})")
     v = _map_values(df)[parameter]
-    if "borehole_id" not in df:
-        raise ValueError("The samples need a borehole column that matches the Boreholes sheet")
-    med = v.groupby(df["borehole_id"].astype(str)).median().dropna()
-    xy = project.boreholes.dropna(subset=["x", "y"]).assign(borehole_id=lambda d: d["borehole_id"].astype(str))
-    xy = xy.drop_duplicates("borehole_id").set_index("borehole_id")[["x", "y"]]
+    xy, wells = _wells(project, df)
+    med = v.groupby(wells).median().dropna()
     med = med[med.index.isin(xy.index)]
     if med.empty:
         raise ValueError("None of the samples belongs to a borehole of this project")
@@ -382,10 +384,7 @@ def quality_map(project, df: pd.DataFrame, parameter: str = "ewqi", title: str =
         far = f"{reach / 1000:.3g} km" if reach >= 1000 else f"{reach:.0f} m"
         note = f"Kriged background within {far} of a well, a guide only: leave-one-out R$^2$ = {r2:.2f}"
         surface = True
-    if boundary is not None:
-        for ring in getattr(boundary, "rings", []):
-            r = np.asarray(ring, float)
-            ax.plot(r[:, 0], r[:, 1], color="black", lw=1.1, zorder=3)
+    _rings(ax, boundary)
     for c in range(len(names)):
         ax.scatter(px[cls == c], py[cls == c], s=52 if len(pv) <= 60 else 18, color=colors[c], edgecolors="black",
                    linewidths=0.6, zorder=5)
@@ -393,6 +392,33 @@ def quality_map(project, df: pd.DataFrame, parameter: str = "ewqi", title: str =
         off = 0.012 * (gx[-1] - gx[0])
         for b, x, y, val in zip(med.index, px, py, pv):
             ax.text(x + off, y, f"{b}\n{val:.3g}", fontsize=7.5, va="center", zorder=6, path_effects=hc._halo())
+    _map_frame(ax, gx, gy)
+    lim = ([f"below {edges[0]:g}"] + [f"{a:g} to {b:g}" for a, b in zip(edges, edges[1:])] + [f"above {edges[-1]:g}"])
+    h = [Line2D([], [], ls="", marker="o", mfc=colors[c], mec="black", mew=0.5, ms=6.5,
+                label=f"{names[c]} ({lim[c]}), {int((cls == c).sum())} wells") for c in range(len(names)) if (cls == c).any()]
+    if surface:
+        h.append(Patch(fc="#BBBBBB", alpha=0.5, label=note))
+    fig.legend(handles=h, loc="outside lower center", ncol=1 if len(h) <= 3 else 2, frameon=False, fontsize=8.5)
+    hc._title(ax, title or f"{LABELS[parameter]} of the wells")
+    return fig
+
+
+def _wells(project, df):
+    """Well coordinates by name, and the samples' well names."""
+    if "borehole_id" not in df:
+        raise ValueError("The samples need a borehole column that matches the Boreholes sheet")
+    xy = project.boreholes.dropna(subset=["x", "y"]).assign(borehole_id=lambda d: d["borehole_id"].astype(str))
+    return xy.drop_duplicates("borehole_id").set_index("borehole_id")[["x", "y"]], df["borehole_id"].astype(str)
+
+
+def _rings(ax, boundary):
+    for ring in getattr(boundary, "rings", []):
+        r = np.asarray(ring, float)
+        ax.plot(r[:, 0], r[:, 1], color="black", lw=1.1, zorder=3)
+
+
+def _map_frame(ax, gx, gy):
+    """Coordinates, scale bar and north arrow of a map."""
     ax.set_aspect("equal")
     ax.set_xlim(gx[0], gx[-1])
     ax.set_ylim(gy[0], gy[-1])
@@ -404,18 +430,69 @@ def quality_map(project, df: pd.DataFrame, parameter: str = "ewqi", title: str =
     ax.annotate("N", xy=(1.05, 1.0), xytext=(1.05, 0.9), xycoords="axes fraction", ha="center", va="center",
                 fontweight="bold", annotation_clip=False,
                 arrowprops=dict(arrowstyle="-|>", lw=1.2), zorder=8)
-    lim = ([f"below {edges[0]:g}"] + [f"{a:g} to {b:g}" for a, b in zip(edges, edges[1:])] + [f"above {edges[-1]:g}"])
-    h = [Line2D([], [], ls="", marker="o", mfc=colors[c], mec="black", mew=0.5, ms=6.5,
-                label=f"{names[c]} ({lim[c]}), {int((cls == c).sum())} wells") for c in range(len(names)) if (cls == c).any()]
-    if surface:
-        h.append(Patch(fc="#BBBBBB", alpha=0.5, label=note))
-    fig.legend(handles=h, loc="outside lower center", ncol=1 if len(h) <= 3 else 2, frameon=False, fontsize=8.5)
-    hc._title(ax, title or f"{LABELS[parameter]} of the wells")
+    span = gx[-1] - gx[0]
+    mag = 10 ** math.floor(math.log10(span / 4))
+    half = next(m * mag for m in (5, 2.5, 2, 1) if m * mag <= span / 4) / 2
+    unit, f = ("km", 1000.0) if 2 * half >= 1000 else ("m", 1.0)
+    y, h = -0.085, 0.012
+    left = 1 - (2 * half) / span
+    for k in (0, 1):
+        ax.add_patch(plt.Rectangle((left + k * half / span, y), half / span, h, transform=ax.transAxes, clip_on=False,
+                                   fc="black" if k == 0 else "white", ec="black", lw=0.6, zorder=9))
+    for k in (0, 1, 2):
+        ax.text(left + k * half / span, y - 0.008, f"{k * half / f:g}" + (f" {unit}" if k == 2 else ""), ha="center",
+                va="top", fontsize=7.5, transform=ax.transAxes)
+
+
+def stiff_map(project, df: pd.DataFrame, title: str = "", boundary=None):
+    """A Stiff shape at every well, all at one scale and coloured by facies."""
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch, Polygon
+
+    from .grid import make_axes
+
+    xy, wells = _wells(project, df)
+    q = hc._parts(df)
+    num = [c for c in q if c not in ("ok", "label")]
+    m = q.loc[q["ok"], num].groupby(wells[q["ok"]]).median()
+    m = m[m.index.isin(xy.index)]
+    if m.empty:
+        raise ValueError("None of the samples belongs to a borehole of this project, or none has all the major ions")
+    px, py = xy.loc[m.index, "x"].to_numpy(float), xy.loc[m.index, "y"].to_numpy(float)
+    bx = np.r_[px, boundary.bbox[0], boundary.bbox[1]] if boundary is not None else px
+    by = np.r_[py, boundary.bbox[2], boundary.bbox[3]] if boundary is not None else py
+    gx, gy, _cell = make_axes(bx, by, margin=0.12)
+    span = max(gx[-1] - gx[0], gy[-1] - gy[0])
+    if len(px) > 1:
+        from scipy.spatial import cKDTree
+
+        near = float(np.median(cKDTree(np.c_[px, py]).query(np.c_[px, py], k=2)[0][:, 1]))
+    else:
+        near = span / 4
+    half = min(max(0.36 * near, 0.02 * span), 0.09 * span)          # half width of the widest shape
+    lim = float(m[["nak", "ca", "mg", "cl", "alk", "so4"]].to_numpy().max())
+    fig, ax = plt.subplots(figsize=(8.6, 7.2), layout="constrained")
+    _rings(ax, boundary)
+    for (name, r), x, y in zip(m.iterrows(), px, py):
+        pts = [(x + a / lim * half, y + (b - 1) * half * 0.42) for a, b in hc._stiff_xy(r)]
+        ax.add_patch(Polygon(pts, closed=True, fc=hc._FACIES_COLORS[hc._facies_of(r)], ec="black", lw=0.7, alpha=0.8,
+                             zorder=4))
+        ax.plot([x, x], [y - half * 0.5, y + half * 0.5], color="black", lw=0.7, zorder=5)
+        if len(m) <= 80:
+            ax.text(x, y - half * 0.56, name, ha="center", va="top", fontsize=7.5, zorder=6, path_effects=hc._halo())
+    _map_frame(ax, gx, gy)
+    seen = [f for f in hc._FACIES_COLORS if any(hc._facies_of(r) == f for _n, r in m.iterrows())]
+    h = [Patch(fc=hc._FACIES_COLORS[f], ec="black", lw=0.5, alpha=0.8, label=hc._sub(f)) for f in seen]
+    h.append(Line2D([], [], ls="", label="Left, top to bottom: Na$^+$ + K$^+$, Ca$^{2+}$, Mg$^{2+}$.  "
+                    "Right: Cl$^-$, HCO$_3^-$ + CO$_3^{2-}$, SO$_4^{2-}$.  Widest side = " + f"{lim:.3g} meq/L"))
+    fig.legend(handles=h[:-1], loc="outside lower center", ncol=len(h) - 1, frameon=False, fontsize=8.5,
+               title=h[-1].get_label(), title_fontsize=8.5)
+    hc._title(ax, title or MAP_HEADINGS["stiff"])
     return fig
 
 
 DIAGRAMS = {
-    "Piper": hc.piper_figure, "Durov": hc.durov, "Stiff": hc.stiff, "Gibbs": hc.gibbs, "Chadha": hc.chadha,
+    "Piper": hc.piper_figure, "Durov": hc.durov, "Stiff": hc.stiff, "Schoeller": hc.schoeller, "Gibbs": hc.gibbs, "Chadha": hc.chadha,
     "Ion ratios and exchange": hc.ion_ratios, "Mineral saturation": saturation_figure,
     "Drinking water index (EWQI)": ewqi_figure, "Limits (box plots)": box_limits, "Health risk": health_figure,
     "USSL": hc.ussl, "Wilcox": hc.wilcox, "Irrigation index (IWQI)": iwqi_figure,
