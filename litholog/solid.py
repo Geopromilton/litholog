@@ -44,6 +44,7 @@ class Solid:
     code: str
     verts: np.ndarray  # (n, 3) x, y, z in model units (z unexaggerated)
     faces: np.ndarray  # (m, 3) vertex indices
+    horizon: int | None = None  # horizon index, when each horizon is its own solid
 
 
 def _signed_lateral(inside: np.ndarray) -> np.ndarray:
@@ -61,6 +62,11 @@ def build_solids(model: BlockModel, smooth: float = 1.0, cutaway: str | None = N
     ``cutaway``: remove a quadrant to show the interior: "sw", "se", "ne" or "nw".
     ``only``: restrict to these codes.
     """
+    if getattr(model, "kind", "voxel") == "horizon":
+        # Horizon models already hold their surfaces: mesh those, not the voxel version.
+        from .horizons import horizon_solids
+
+        return horizon_solids(model, cutaway, only, per_horizon)
     from scipy.ndimage import gaussian_filter
     from skimage.measure import marching_cubes
 
