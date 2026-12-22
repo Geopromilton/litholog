@@ -1,7 +1,9 @@
 """Hydrochemistry: ion balance, water type, irrigation indices and the standard diagrams.
 
-Concentrations are mg/L in, meq/L inside. Diagrams: Piper, Durov, Stiff, Gibbs, USSL (salinity
-and sodium hazard) and Wilcox. A blank potassium, carbonate or nitrate counts as zero; a sample
+Concentrations are mg/L in, meq/L inside. Diagrams: Piper, Durov, Stiff, Gibbs, Chadha, ion ratios,
+USSL (salinity and sodium hazard), Wilcox; the quality, saturation and health figures and the maps are
+in ``chemplots``. Points are drawn per sample, or coloured and shaped by group (aquifer, year, any
+column). A blank potassium, carbonate or nitrate counts as zero; a sample
 with a blank *major* ion (Ca, Mg, Na, HCO3, Cl or SO4) is left out of the diagrams that need it
 and listed under the figure, because a missing analysis is not a zero.
 """
@@ -13,6 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 import matplotlib
+import matplotlib.ticker
 import numpy as np
 import pandas as pd
 from matplotlib.patches import Polygon
@@ -34,11 +37,9 @@ EQ_WEIGHTS = {
 }
 MAJOR = ("ca", "mg", "na", "hco3", "cl", "so4")
 
-SAMPLE_COLORS = [
-    "#1F77B4", "#FF7F0E", "#2CA02C", "#D62728", "#9467BD",
-    "#8C564B", "#E377C2", "#7F7F7F", "#BCBD22", "#17BECF",
-]
-MARKERS = "osD^vP*Xh<"
+COLORS = ["#1B7837", "#E08214", "#762A83", "#2166AC", "#B2182B", "#35978F", "#8C510A", "#C51B7D", "#4D4D4D",
+          "#66BD63"]
+MARKERS = "os^Dv<>ph*"
 NAVY = "#1F3A5F"
 H = math.sqrt(3) / 2
 
@@ -188,31 +189,69 @@ def ussl_class(ec, sar) -> str:
     return f"C{c}-S{s}"
 
 
-WILCOX_NAMES = ("Excellent", "Good", "Permissible", "Doubtful", "Unsuitable")
-WILCOX_EC = (250, 750, 2000, 3000)
-WILCOX_NA = (20, 40, 60, 80)
+# Zones of the Wilcox (1955) diagram: name, colour, corners as (EC in uS/cm, % Na)
+WILCOX_ZONES = (
+    ("Excellent to good", "#7FC8B2", ((0, 0), (0, 100), (750, 62), (750, 0))),
+    ("Good to permissible", "#B9DC9A", ((750, 0), (750, 62), (2000, 48), (2000, 0))),
+    ("Permissible to doubtful", "#F2DF8C", ((0, 100), (2000, 77), (2000, 48), (750, 62))),
+    ("Doubtful to unsuitable", "#F4A96B", ((2000, 0), (2000, 77), (3000, 70), (3000, 0))),
+    ("Unsuitable", "#E8735A", ((0, 100), (5000, 100), (5000, 0), (3000, 0), (3000, 70), (2000, 77))),
+)
 
 
 def wilcox_class(ec, na_pct) -> str:
-    """Irrigation class from EC and % Na; the poorer of the two limits decides (Wilcox 1955)."""
-    if pd.isna(ec) or pd.isna(na_pct):
+    """Zone of the Wilcox (1955) diagram that a sample falls in."""
+    if pd.isna(ec) or pd.isna(na_pct) or ec < 0:
         return ""
-    return WILCOX_NAMES[max(sum(ec > v for v in WILCOX_EC), sum(na_pct > v for v in WILCOX_NA))]
+    if ec > 3000 or na_pct > (77 - 0.007 * (ec - 2000) if ec > 2000 else 100 - 0.0115 * ec):
+        return WILCOX_ZONES[4][0]
+    if ec > 2000:
+        return WILCOX_ZONES[3][0]
+    if na_pct > (100 - 38 * ec / 750 if ec <= 750 else 62 - 14 * (ec - 750) / 1250):
+        return WILCOX_ZONES[2][0]
+    return WILCOX_ZONES[0 if ec <= 750 else 1][0]
+
+
+CHADHA_FIELDS = (("Ca-Mg-HCO3 (recharge)", "#9FD3EF"), ("Ca-Mg-Cl (reverse ion exchange)", "#FBE38A"),
+                 ("Na-Cl (saline)", "#EE8F8F"), ("Na-HCO3 (base ion exchange)", "#C9A7DD"))
+
+
+def chadha_xy(df: pd.DataFrame) -> pd.DataFrame:
+    """Chadha (1999) coordinates in % meq/L, and the field 1-4 (0 when a major ion is missing).
+
+    x = (Ca + Mg) - (Na + K); y = (HCO3 + CO3) - (Cl + SO4)."""
+    q = _parts(df)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        x = 100 * (q["ca"] + q["mg"] - q["nak"]) / q["cations"]
+        y = 100 * (q["alk"] - q["cl"] - q["so4"]) / q["anions3"]
+    field = np.select([(x >= 0) & (y >= 0), x >= 0, y < 0], [1, 2, 3], 4)
+    return pd.DataFrame({"x": x.where(q["ok"]), "y": y.where(q["ok"]), "field": np.where(q["ok"], field, 0)})
 
 
 def analyse(df: pd.DataFrame) -> pd.DataFrame:
-    """The samples with ion balance, water type, facies, indices and irrigation classes."""
+    """The samples with ion balance, water type, facies, all the indices and their classes."""
+    from .quality import ewqi, ewqi_class, hazard_quotients, iwqi, iwqi_class
+    from .speciation import saturation_indices
+
     res = df.copy()
     cbe = charge_balance_error(df)
     res["cbe_pct"] = np.round(cbe, 2)
     res["balance_ok_5pct"] = np.abs(cbe) <= 5.0
     res["water_type"] = [water_type(row) for _, row in df.iterrows()]
     res["facies"] = piper_facies(df)
+    res["chadha_field"] = ["incomplete" if f == 0 else CHADHA_FIELDS[int(f) - 1][0] for f in chadha_xy(df)["field"]]
     ix = indices(df)
     for c in ix:
         res[c] = ix[c].round(2)
     res["ussl_class"] = [ussl_class(e, s) for e, s in zip(_ec(df), ix["sar"])]
     res["wilcox_class"] = [wilcox_class(e, n) for e, n in zip(_ec(df), ix["na_pct"])]
+    for name, value, classes in (("ewqi", ewqi(df)[0], ewqi_class), ("iwqi", iwqi(df), iwqi_class)):
+        res[name] = value.round(1)
+        res[f"{name}_class"] = classes(value)
+    for more in (saturation_indices(df), hazard_quotients(df)):
+        for c in more:
+            if more[c].notna().any():
+                res[c] = more[c].round(3 if c == "ionic_strength" else 2)
     return res
 
 
@@ -220,99 +259,244 @@ def analyse(df: pd.DataFrame) -> pd.DataFrame:
 # Diagrams
 # ---------------------------------------------------------------------------
 
-def _style(k):
-    return dict(color=SAMPLE_COLORS[k % 10], marker=MARKERS[(k // 10) % len(MARKERS)], edgecolors="black",
-                linewidths=0.5, zorder=5)
+GROUP_COLUMNS = ("aquifer", "formation", "lithology", "geology", "season", "period", "year", "borehole_id")
+MAX_SAMPLES_NAMED = 24
 
 
-def _legend(ax, n, **kw):
-    if 0 < n <= 40:
-        ax.legend(fontsize=7 if n <= 24 else 6, frameon=False, ncol=1 if n <= 24 else 2, **kw)
+def group_choices(df: pd.DataFrame) -> list[str]:
+    """What the points can be coloured by: "sample", then the columns that split the samples into 2-10 groups."""
+    d = with_year(df)
+    known = [c for c in GROUP_COLUMNS if c in d]
+    text = [c for c in d if c not in known and c not in ("sample", "sample_id", "date", "borehole")
+            and not pd.api.types.is_numeric_dtype(d[c]) and not pd.api.types.is_datetime64_any_dtype(d[c])]
+    return ["sample"] + [c for c in known + text if 2 <= d[c].dropna().nunique() <= 10]
 
 
-def _left_out(ax, q, y=-0.02):
+def with_year(df: pd.DataFrame) -> pd.DataFrame:
+    """The samples with a ``year`` column taken from the date, when there is none."""
+    if "year" in df or "date" not in df:
+        return df
+    from .io import parse_date
+
+    y = df["date"].map(parse_date).map(lambda t: str(t.year) if pd.notna(t) else None)
+    return df.assign(year=y) if y.notna().any() else df
+
+
+def medians(df: pd.DataFrame, by: str = "year") -> pd.DataFrame:
+    """One row per well and group: the median of every measurement.
+
+    Wells sampled many times then count once in each period instead of dominating the figure."""
+    d = with_year(df)
+    keys = ["borehole_id"] + ([by] if by in d and by != "borehole_id" else [])
+    num = [c for c in d if c not in keys and pd.api.types.is_numeric_dtype(d[c])]
+    other = [c for c in d if c not in keys and c not in num]
+    return d.groupby(keys, dropna=False, sort=False).agg({**{c: "median" for c in num},
+                                                          **{c: "first" for c in other}}).reset_index()
+
+
+def _plan(df: pd.DataFrame, by: str | None = None):
+    """How to draw the samples: a list of (name, row numbers, style)."""
+    d = with_year(df)
+    if by is None:
+        by = "sample" if len(d) <= MAX_SAMPLES_NAMED else next((c for c in group_choices(d)[1:]), "all")
+    if by == "sample":
+        names = [sample_label(r, n) for n, (_, r) in enumerate(d.iterrows(), 1)]
+        groups = [(n, [i]) for i, n in enumerate(names)]
+        if len(groups) > MAX_SAMPLES_NAMED:
+            groups = [("", g[1]) for g in groups]
+    elif by in d:
+        key = d[by].map(lambda v: "not given" if pd.isna(v) or str(v).strip() == "" else str(v))
+        order = sorted(key.unique(), key=lambda v: (v == "not given", v))
+        groups = [(g, list(np.flatnonzero(key.to_numpy() == g))) for g in order]
+    else:
+        groups = [("All samples", list(range(len(d))))]
+    size = 34 if len(d) <= 60 else (18 if len(d) <= 300 else 9)
+    out = []
+    for k, (name, rows) in enumerate(groups):
+        style = dict(color=COLORS[k % 10], marker=MARKERS[(k + k // 10) % 10], edgecolors="black",
+                     linewidths=0.45 if len(d) <= 300 else 0.2, alpha=0.9, zorder=5, s=size)
+        out.append((name, rows, style))
+    return out, by
+
+
+def _handles(plan, by, used=None):
+    """Legend entries; ``used`` counts the rows really drawn."""
+    from matplotlib.lines import Line2D
+
+    out = []
+    for name, rows, st in plan:
+        n = len(rows) if used is None else sum(bool(used[i]) for i in rows)
+        if name and n:
+            out.append(Line2D([], [], ls="", marker=st["marker"], mfc=st["color"], mec="black", mew=0.4, ms=5.5,
+                              label=name if by == "sample" else f"{name} (n = {n})"))
+    return out
+
+
+_BY = {"borehole_id": "Borehole", "year": "Year", "sample": "Sample", "all": None}
+
+
+def _legend(target, plan, by, used=None, **kw):
+    h = _handles(plan, by, used)
+    if not h:
+        return None
+    kw = {"fontsize": 8 if len(h) <= 14 else 7, "frameon": False, "title_fontsize": 8.5,
+          "title": _BY.get(by, str(by).replace("_", " ").capitalize()), "handletextpad": 0.3, **kw}
+    leg = target.legend(handles=h, **kw)
+    return leg
+
+
+def _keep(ax, legend):
+    """Keep a legend when the axes get another one, and let the layout leave room for it."""
+    ax.add_artist(legend)
+    legend.set_clip_on(False)
+
+
+def _side_legend(ax, plan, by, used=None, y=1.0):
+    n = len(_handles(plan, by, used))
+    return _legend(ax, plan, by, used, loc="upper left", bbox_to_anchor=(1.01, y), ncol=1 if n <= 24 else 2)
+
+
+def _scatter(ax, plan, x, y, **over):
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    drawn = np.isfinite(x) & np.isfinite(y)
+    for _name, rows, st in plan:
+        r = [i for i in rows if drawn[i]]
+        if r:
+            ax.scatter(x[r], y[r], **{**st, **over})
+    return drawn
+
+
+def _title(ax, text):
+    if text:
+        ax.set_title(text, fontsize=12, fontweight="bold", color=NAVY, loc="left")
+
+
+def _halo():
+    import matplotlib.patheffects as pe
+
+    return [pe.withStroke(linewidth=2.2, foreground="white")]
+
+
+def _left_out(ax, q, y=-0.01):
     bad = list(q.loc[~q["ok"], "label"])
     if bad:
-        ax.text(0.0, y, "Not plotted (a major ion is missing): " + ", ".join(bad[:12])
-                + (f" and {len(bad) - 12} more" if len(bad) > 12 else ""),
+        ax.text(0.0, y, "Not plotted (a major ion is missing): " + ", ".join(bad[:8])
+                + (f" and {len(bad) - 8} more" if len(bad) > 8 else ""),
                 transform=ax.transAxes, fontsize=7, color="#A33", va="top")
 
 
-def _triangle(ax, x0, corner, title):
-    """Ternary frame with 20 % grid. ``corner``: labels bottom-left, bottom-right, top."""
-    ax.plot([x0, x0 + 1, x0 + 0.5, x0], [0, 0, H, 0], color="#333333", lw=1.2, zorder=3)
-    for p in (0.2, 0.4, 0.6, 0.8):
-        g = dict(color="#C9CED6", lw=0.5, zorder=1)
-        ax.plot([x0 + p, x0 + p + (1 - p) / 2], [0, (1 - p) * H], **g)
-        ax.plot([x0 + p, x0 + p / 2], [0, p * H], **g)
-        ax.plot([x0 + p / 2, x0 + 1 - p / 2], [p * H, p * H], **g)
-    ax.text(x0 - 0.02, -0.03, corner[0], ha="left", va="top", fontsize=9, fontweight="bold")
-    ax.text(x0 + 1.02, -0.03, corner[1], ha="right", va="top", fontsize=9, fontweight="bold")
-    ax.text(x0 + 0.5, -0.10, title, ha="center", va="top", fontsize=8, color="#555555")
+GAP = 0.25
+_CAT = (("Calcium type", "#9FB8A5"), ("Magnesium type", "#7FA38A"), ("Sodium and potassium type", "#C9E6C3"))
+_AN = (("Bicarbonate type", "#F6C6D6"), ("Sulphate type", "#E58FB0"), ("Chloride type", "#EE8F8F"))
+_DIA = (("Ca-Mg-Cl-SO$_4$", "#FBE38A"), ("Ca-Mg-HCO$_3$", "#C9A7DD"), ("Na-K-Cl-SO$_4$", "#F6C1CF"),
+        ("Na-K-HCO$_3$", "#9FD3EF"))
 
 
-def piper(df: pd.DataFrame, ax=None, title: str = "Piper diagram"):
-    """Piper trilinear diagram on ``ax`` (or a new figure). Returns the figure."""
+def piper(df: pd.DataFrame, ax=None, title: str = "Piper diagram", by: str | None = None, zones: bool = True):
+    """Piper (1944) trilinear diagram with its facies zones and 20 % scales. Returns the figure."""
+    from matplotlib.patches import Patch
+
     if ax is None:
-        _, ax = plt.subplots(figsize=(10, 9))
-    gap = 0.2
+        _, ax = plt.subplots(figsize=(8.6, 8.2), layout="constrained")
     ax.set_aspect("equal")
     ax.axis("off")
-    _triangle(ax, 0.0, ("Ca", "Na + K", "Mg"), "Cations (% meq/L)")
-    _triangle(ax, 1 + gap, (r"HCO$_3$ + CO$_3$", "Cl", r"SO$_4$"), "Anions (% meq/L)")
-    ax.text(0.5 - 0.03, H + 0.01, "Mg", ha="right", va="bottom", fontsize=9, fontweight="bold")
-    ax.text(1.5 + gap + 0.03, H + 0.01, r"SO$_4$", ha="left", va="bottom", fontsize=9, fontweight="bold")
 
-    # Diamond: bottom at (1 + gap/2, gap H), side 1
-    bot = np.array([1 + gap / 2, gap * H])
-    left, right, top = bot + [-0.5, H], bot + [0.5, H], bot + [0, 2 * H]
-    ax.plot(*np.array([bot, right, top, left, bot]).T, color="#333333", lw=1.2, zorder=3)
-    for p in (0.2, 0.4, 0.6, 0.8):
-        g = dict(color="#C9CED6" if p != 0.5 else "#8A94A3", lw=0.5, zorder=1)
-        ax.plot(*np.array([bot + p * (right - bot), left + p * (right - bot)]).T, **g)
-        ax.plot(*np.array([bot + p * (left - bot), right + p * (left - bot)]).T, **g)
-    for a, b in ((bot + 0.5 * (right - bot), left + 0.5 * (right - bot)),
-                 (bot + 0.5 * (left - bot), right + 0.5 * (left - bot))):
-        ax.plot(*np.array([a, b]).T, color="#8A94A3", lw=0.9, ls="--", zorder=2)
-    # Facies names stand outside the four fields, so that they never cover a sample.
-    for x, y, ha, lab in ((left[0] - 0.03, left[1], "right", "Ca-Mg-HCO$_3$"),
-                          (right[0] + 0.03, right[1], "left", "Na-K-Cl-SO$_4$"),
-                          (top[0] + 0.05, top[1], "left", "Ca-Mg-Cl-SO$_4$"),
-                          (bot[0], bot[1] - 0.05, "center", "Na-K-HCO$_3$")):
-        ax.text(x, y, lab, ha=ha, va="center", fontsize=8, color="#5C6675")
-    ax.text(*(left + (top - left) / 2 + [-0.06, 0.03]), r"Cl + SO$_4$", rotation=60, ha="center", va="center",
-            fontsize=8.5)
-    ax.text(*(right + (top - right) / 2 + [0.06, 0.03]), "Ca + Mg", rotation=-60, ha="center", va="center",
-            fontsize=8.5)
+    def cat(ca, mg, nak):
+        return np.array([(nak + 0.5 * mg) / 100, mg / 100 * H])
+
+    def an(alk, cl, so4):
+        return np.array([1 + GAP + (cl + 0.5 * so4) / 100, so4 / 100 * H])
+
+    bot = np.array([1 + GAP / 2, GAP * H])
+
+    def dia(earth, strong):         # Ca + Mg %, Cl + SO4 %
+        return bot + earth / 100 * np.array([-0.5, H]) + strong / 100 * np.array([0.5, H])
+
+    fills = []
+    if zones:
+        for f, spec in ((cat, _CAT), (an, _AN)):
+            # corner areas: first ion, third (top) ion, second ion
+            corners = ((100, 0, 0), (0, 100, 0), (0, 0, 100)) if f is cat else ((100, 0, 0), (0, 0, 100), (0, 100, 0))
+            for c, (_n, col) in zip(corners, spec):
+                others = [np.array(o) for o in corners if o != c]
+                fills.append(([f(*c)] + [f(*((np.array(c) + o) / 2)) for o in others], col))
+        for (e, s), (_n, col) in zip(((50, 50), (50, 0), (0, 50), (0, 0)), _DIA):
+            fills.append(([dia(e, s), dia(e + 50, s), dia(e + 50, s + 50), dia(e, s + 50)], col))
+        for pts, col in fills:
+            ax.add_patch(Polygon(pts, closed=True, fc=col, ec="none", alpha=0.5, zorder=1))
+    g = dict(color="#B8BDC4", lw=0.4, zorder=2)
+
+    def seg(p, q, **kw):
+        ax.plot([p[0], q[0]], [p[1], q[1]], **{**g, **kw})
+
+    tick = dict(fontsize=7, color="#333333")
+    for k in (20, 40, 60, 80):
+        for f in (cat, an):
+            seg(f(k, 100 - k, 0), f(k, 0, 100 - k))
+            seg(f(100 - k, k, 0), f(0, k, 100 - k))
+            seg(f(100 - k, 0, k), f(0, 100 - k, k))
+        seg(dia(k, 0), dia(k, 100))
+        seg(dia(0, k), dia(100, k))
+        ax.text(*(cat(k, 0, 100 - k) - [0, 0.03]), k, ha="center", va="top", **tick)            # Ca
+        ax.text(*(cat(100 - k, k, 0) - [0.025, 0]), k, ha="right", va="center", **tick)         # Mg
+        ax.text(*(cat(0, 100 - k, k) + [0.025, 0]), k, ha="left", va="center", **tick)          # Na + K
+        ax.text(*(an(100 - k, k, 0) - [0, 0.03]), k, ha="center", va="top", **tick)             # Cl
+        ax.text(*(an(0, 100 - k, k) + [0.025, 0]), k, ha="left", va="center", **tick)           # SO4
+        ax.text(*(an(k, 0, 100 - k) - [0.025, 0]), k, ha="right", va="center", **tick)          # HCO3
+        ax.text(*(dia(100, k) + [-0.02, 0.012]), k, ha="right", va="bottom", **tick)            # Cl + SO4
+        ax.text(*(dia(k, 100) + [0.02, 0.012]), k, ha="left", va="bottom", **tick)              # Ca + Mg
+    for poly in ([cat(100, 0, 0), cat(0, 0, 100), cat(0, 100, 0)], [an(100, 0, 0), an(0, 100, 0), an(0, 0, 100)],
+                 [dia(0, 0), dia(0, 100), dia(100, 100), dia(100, 0)]):
+        ax.add_patch(Polygon(poly, closed=True, fc="none", ec="black", lw=1.0, zorder=4))
+    lab = dict(ha="center", va="center", fontsize=9.5)
+    ax.text(0.5, -0.115, "Ca$^{2+}$", **lab)
+    ax.text(1.5 + GAP, -0.115, "Cl$^-$", **lab)
+    ax.text(0.5, -0.20, "Cations (% meq/L)", **{**lab, "fontsize": 9, "fontweight": "bold"})
+    ax.text(1.5 + GAP, -0.20, "Anions (% meq/L)", **{**lab, "fontsize": 9, "fontweight": "bold"})
+    ax.text(0.25 - 0.12, H / 2 + 0.07, "Mg$^{2+}$", rotation=60, **lab)
+    ax.text(0.75 + 0.12, H / 2 + 0.07, "Na$^+$ + K$^+$", rotation=-60, **lab)
+    ax.text(1.25 + GAP - 0.12, H / 2 + 0.07, "HCO$_3^-$ + CO$_3^{2-}$", rotation=60, **lab)
+    ax.text(1.75 + GAP + 0.12, H / 2 + 0.07, "SO$_4^{2-}$", rotation=-60, **lab)
+    ax.text(*(dia(100, 50) + [-0.12, 0.07]), "SO$_4^{2-}$ + Cl$^-$", rotation=60, **lab)
+    ax.text(*(dia(50, 100) + [0.12, 0.07]), "Ca$^{2+}$ + Mg$^{2+}$", rotation=-60, **lab)
 
     q = _parts(df)
-    k = 0
-    for _, r in q[q["ok"]].iterrows():
-        (xc, yc), (xa, ya), (xd, yd) = piper_xy(r.to_frame().T.infer_objects(), gap)
-        st = _style(k)
-        ax.scatter(xc, yc, s=36, **st)
-        ax.scatter(xa, ya, s=36, **st)
-        ax.scatter(xd, yd, s=48, label=r["label"], **st)
-        k += 1
-    if title:
-        ax.set_title(title, fontsize=13, fontweight="bold", color=NAVY, loc="left")
-    ax.set_xlim(-0.12, 2.32 + gap)
-    ax.set_ylim(-0.18, top[1] + 0.05)
-    _legend(ax, k, loc="upper right")
+    plan, by = _plan(df, by)
+    ok = q["ok"].to_numpy()
+    with np.errstate(invalid="ignore", divide="ignore"):
+        for x, y in piper_xy(q, GAP):
+            used = _scatter(ax, plan, np.where(ok, x, np.nan), y)
+    top = dia(100, 100)[1]
+    ax.set_xlim(-0.14, 2 + GAP + 0.14)
+    ax.set_ylim(-0.56 if zones else -0.26, top + 0.04)
+    n = len(_handles(plan, by, used))
+    first = _legend(ax, plan, by, used, loc="upper left", bbox_to_anchor=(0.0, 1.0), ncol=1 if n <= 14 else 2,
+                    columnspacing=0.6)
+    if zones:
+        if first:
+            _keep(ax, first)
+        patch = lambda spec: [Patch(fc=c, ec="#999999", lw=0.4, alpha=0.7, label=n) for n, c in spec]  # noqa: E731
+        kw = dict(frameon=False, fontsize=8, title_fontsize=8.5)
+        _keep(ax, ax.legend(handles=patch(_DIA), title="Facies (diamond)", loc="upper right",
+                                bbox_to_anchor=(1.0, 1.0), **kw))
+        _keep(ax, ax.legend(handles=patch(_CAT), title="Cation types", loc="lower left",
+                                bbox_to_anchor=(0.03, 0.0), **kw))
+        ax.legend(handles=patch(_AN), title="Anion types", loc="lower right", bbox_to_anchor=(0.93, 0.0), **kw)
+    _title(ax, title)
     _left_out(ax, q)
     return ax.figure
 
 
-def piper_figure(df: pd.DataFrame, title: str = "Piper Trilinear Diagram", figsize: tuple = (10, 9)):
+def piper_figure(df: pd.DataFrame, title: str = "Piper diagram", figsize: tuple = (8.6, 8.2), by=None):
     """Piper trilinear diagram as a new figure."""
-    _, ax = plt.subplots(figsize=figsize)
-    return piper(df, ax, title)
+    _, ax = plt.subplots(figsize=figsize, layout="constrained")
+    return piper(df, ax, title, by)
 
 
-def durov(df: pd.DataFrame, ax=None, title: str = "Durov diagram"):
+def durov(df: pd.DataFrame, ax=None, title: str = "Durov diagram", by: str | None = None):
     """Durov diagram: the two triangles projected onto a square, with pH and TDS side plots."""
     if ax is None:
-        _, ax = plt.subplots(figsize=(10, 9))
+        _, ax = plt.subplots(figsize=(9, 8.2), layout="constrained")
     ax.set_aspect("equal")
     ax.axis("off")
     g = dict(color="#C9CED6", lw=0.5, zorder=1)
@@ -328,47 +512,43 @@ def durov(df: pd.DataFrame, ax=None, title: str = "Durov diagram"):
             ax.plot(x, [1 + v for v in y], **g)
             ax.plot([-v for v in y], x, **g)
     t = dict(fontsize=9, fontweight="bold")
-    ax.text(-0.03, 1.06, r"HCO$_3$+CO$_3$", ha="right", va="bottom", **t)
+    ax.text(-0.03, 1.06, "HCO$_3$ + CO$_3$", ha="right", va="bottom", **t)
     ax.text(1.02, 1.02, "Cl", ha="left", va="bottom", **t)
-    ax.text(0.5, 1 + H + 0.02, r"SO$_4$", ha="center", va="bottom", **t)
+    ax.text(0.5, 1 + H + 0.02, "SO$_4$", ha="center", va="bottom", **t)
     ax.text(-0.07, 1.0, "Ca", ha="right", va="center", **t)
-    ax.text(-0.07, 0.0, "Na+K", ha="right", va="center", **t)
+    ax.text(-0.07, 0.0, "Na + K", ha="right", va="center", **t)
     ax.text(-H - 0.02, 0.5, "Mg", ha="right", va="center", **t)
 
     q = _parts(df)
-    tds = _tds(df)
-    ph = pd.to_numeric(df["ph"], errors="coerce") if "ph" in df else pd.Series(np.nan, index=df.index)
-    good = q["ok"]
+    tds = _tds(df).to_numpy(float)
+    ph = pd.to_numeric(df["ph"], errors="coerce").to_numpy(float) if "ph" in df else np.full(len(df), np.nan)
+    ok = q["ok"].to_numpy()
     # Side plots share the square's axes: TDS below, pH to the right.
     y0, y1, x0, x1 = -0.62, -0.08, 1.08, 1.62
-    tt = tds[good & (tds > 0)]
+    tt = tds[ok & (tds > 0)]
     tmax = _nice_max(tt.max() if len(tt) else 1000)
     ax.plot([0, 1, 1, 0, 0], [y0, y0, y1, y1, y0], color="#333333", lw=1)
     ax.plot([x0, x1, x1, x0, x0], [0, 0, 1, 1, 0], color="#333333", lw=1)
     for f in (0, 0.5, 1):
-        ax.text(-0.02, y1 - f * (y1 - y0), f"{f * tmax:,.0f}", ha="right", va="center", fontsize=7)
-        ax.text(x0 + f * (x1 - x0), -0.02, f"{6 + 3 * f:g}", ha="center", va="top", fontsize=7)
-    ax.text(-0.2, (y0 + y1) / 2, "TDS (mg/L)", rotation=90, ha="center", va="center", fontsize=8.5)
-    ax.text((x0 + x1) / 2, -0.07, "pH", ha="center", va="top", fontsize=8.5)
-    k = 0
-    for i, r in q[good].iterrows():
-        cl, so4 = r["cl"] / r["anions3"], r["so4"] / r["anions3"]
-        ca, mg = r["ca"] / r["cations"], r["mg"] / r["cations"]
-        x, y = cl + so4 / 2, ca + mg / 2
-        st = _style(k)
-        ax.scatter([x], [1 + so4 * H], s=30, **st)
-        ax.scatter([-mg * H], [y], s=30, **st)
-        ax.scatter([x], [y], s=46, label=r["label"], **st)
-        if tds.loc[i] > 0:
-            ax.scatter([x], [y1 - min(tds.loc[i] / tmax, 1) * (y1 - y0)], s=26, **st)
-        if pd.notna(ph.loc[i]):
-            ax.scatter([x0 + np.clip((ph.loc[i] - 6) / 3, 0, 1) * (x1 - x0)], [y], s=26, **st)
-        k += 1
+        ax.text(-0.02, y1 - f * (y1 - y0), f"{f * tmax:,.0f}", ha="right", va="center", fontsize=7.5)
+        ax.text(x0 + f * (x1 - x0), -0.02, f"{6 + 3 * f:g}", ha="center", va="top", fontsize=7.5)
+    ax.text(-0.2, (y0 + y1) / 2, "TDS (mg/L)", rotation=90, ha="center", va="center", fontsize=9)
+    ax.text((x0 + x1) / 2, -0.09, "pH", ha="center", va="top", fontsize=9)
+    plan, by = _plan(df, by)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        cl, so4 = (q[c].to_numpy(float) / q["anions3"].to_numpy(float) for c in ("cl", "so4"))
+        ca, mg = (q[c].to_numpy(float) / q["cations"].to_numpy(float) for c in ("ca", "mg"))
+    x, y = np.where(ok, cl + so4 / 2, np.nan), np.where(ok, ca + mg / 2, np.nan)
+    used = _scatter(ax, plan, x, y)
+    _scatter(ax, plan, x, 1 + so4 * H)
+    _scatter(ax, plan, -mg * H, y)
+    _scatter(ax, plan, x, np.where(tds > 0, y1 - np.minimum(tds / tmax, 1) * (y1 - y0), np.nan))
+    _scatter(ax, plan, x0 + np.clip((ph - 6) / 3, 0, 1) * (x1 - x0), y)
     ax.set_xlim(-H - 0.15, 2.05)
     ax.set_ylim(y0 - 0.06, 1 + H + 0.1)
-    if title:
-        ax.set_title(title, fontsize=13, fontweight="bold", color=NAVY, loc="left")
-    _legend(ax, k, loc="upper right")
+    _title(ax, title)
+    n = len(_handles(plan, by, used))
+    _legend(ax, plan, by, used, loc="upper right", ncol=1 if n <= 16 else 2, columnspacing=0.6)
     _left_out(ax, q)
     return ax.figure
 
@@ -379,12 +559,12 @@ def _nice_max(v):
     return float(next(s * m for s in (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10) if s * m >= v - 1e-12))
 
 
-def _stiff_poly(ax, r, lim, title):
+def _stiff_poly(ax, r, lim, title, color="#5C9BD5"):
     ax.axvline(0, color="#666666", lw=0.8)
     ax.add_patch(Polygon([(-r["nak"], 2), (-r["ca"], 1), (-r["mg"], 0), (r["so4"], 0), (r["alk"], 1), (r["cl"], 2)],
-                         closed=True, facecolor="#5C9BD5", edgecolor=NAVY, lw=1.2, alpha=0.65, zorder=3))
-    ax.set_yticks([2, 1, 0], ["Na+K", "Ca", "Mg"], fontsize=8)
-    for y, lab in ((2, "Cl"), (1, r"HCO$_3$+CO$_3$"), (0, r"SO$_4$")):
+                         closed=True, facecolor=color, edgecolor=NAVY, lw=1.2, alpha=0.65, zorder=3))
+    ax.set_yticks([2, 1, 0], ["Na + K", "Ca", "Mg"], fontsize=8)
+    for y, lab in ((2, "Cl"), (1, "HCO$_3$ + CO$_3$"), (0, "SO$_4$")):
         ax.text(1.01, y, lab, transform=ax.get_yaxis_transform(), fontsize=8, va="center")
     ax.set_xlim(-lim, lim)
     ax.set_ylim(-0.45, 2.45)
@@ -404,59 +584,243 @@ def stiff_figure(row: pd.Series, title: Optional[str] = None, max_meq: Optional[
     return fig
 
 
-def stiff(df: pd.DataFrame, title: str = "Stiff diagrams"):
-    """Stiff diagrams of all samples at one common scale, two to a row."""
+MAX_STIFF = 40
+
+
+def stiff(df: pd.DataFrame, title: str = "Stiff diagrams", by: str | None = None):
+    """Stiff diagrams at one common scale, two to a row: one per sample, or the median of each group."""
     q = _parts(df)
-    q = q[q["ok"]]
-    if q.empty:
+    plan, by = _plan(df, by if by or len(df) <= MAX_STIFF else None)
+    if by != "sample":
+        rows = []
+        for name, idx, st in plan:
+            m = q.iloc[idx]
+            m = m[m["ok"]]
+            if len(m):
+                rows.append((f"{name}, median of {len(m)}", m.drop(columns=["ok", "label"]).median(), st["color"]))
+    else:
+        rows = [(q["label"].iloc[i[0]], q.iloc[i[0]], st["color"]) for _n, i, st in plan
+                if q["ok"].iloc[i[0]]][:MAX_STIFF]
+    if not rows:
         fig, ax = plt.subplots(figsize=(8, 4))
         ax.text(0.5, 0.5, "No sample has all the major ions", ha="center", va="center")
         ax.set_axis_off()
         return fig
-    lim = _nice_max(q[["nak", "ca", "mg", "cl", "alk", "so4"]].to_numpy().max())
-    cols = 1 if len(q) == 1 else 2
-    rows = math.ceil(len(q) / cols)
-    fig, axes = plt.subplots(rows, cols, figsize=(5.2 * cols, max(1.75 * rows, 3) + 0.5), layout="constrained",
-                             squeeze=False)
-    for ax, (_, r) in zip(axes.ravel(), q.iterrows()):
-        _stiff_poly(ax, r, lim, r["label"])
-    for ax in axes.ravel()[len(q):]:
+    lim = _nice_max(max(r[c] for _t, r, _c in rows for c in ("nak", "ca", "mg", "cl", "alk", "so4")))
+    cols = 1 if len(rows) == 1 else 2
+    n = math.ceil(len(rows) / cols)
+    fig, axes = plt.subplots(n, cols, figsize=(4.6 * cols, max(1.6 * n, 3) + 0.5), layout="constrained", squeeze=False)
+    for ax, (t, r, c) in zip(axes.ravel(), rows):
+        _stiff_poly(ax, r, lim, t, c if by != "sample" else "#5C9BD5")
+    for ax in axes.ravel()[len(rows):]:
         ax.set_axis_off()
     fig.suptitle(f"{title}: cations left, anions right (meq/L)", fontsize=11, fontweight="bold", color=NAVY)
     return fig
 
 
-def gibbs(df: pd.DataFrame, title: str = "Gibbs diagram"):
-    """Gibbs diagrams: TDS against Na/(Na + Ca) and Cl/(Cl + HCO3), by weight (mg/L)."""
-    q, tds = _parts(df), _tds(df)
-    v = {i: pd.to_numeric(df[i], errors="coerce") if i in df else pd.Series(np.nan, index=df.index)
+# Envelope of the world's surface waters, digitised from Gibbs (1970): outer and inner curve
+_GIBBS = (((0.995, 60000), (0.75, 12000), (0.45, 3200), (0.22, 1100), (0.07, 520), (0.015, 330), (0.07, 160),
+           (0.22, 70), (0.42, 28), (0.62, 11), (0.82, 4.5), (0.995, 2)),
+          ((0.995, 7000), (0.82, 2300), (0.68, 900), (0.57, 420), (0.525, 270), (0.56, 150), (0.63, 70), (0.73, 30),
+           (0.86, 12), (0.995, 5)))
+
+
+def _pair(title, plan, by, used, figsize=(9.2, 5.6), rows=1, **kw):
+    """A figure of two panels to a row with the common legend above them."""
+    n = len(_handles(plan, by))
+    lines = math.ceil(n / 6) if by == "sample" else math.ceil(n / 3)
+    fig, axes = plt.subplots(rows, 2, figsize=(figsize[0], figsize[1] + 0.2 * lines), layout="constrained",
+                             squeeze=False, **kw)
+    fig.suptitle(title, fontsize=12, fontweight="bold", color=NAVY)
+    if n:
+        fig.legend(handles=_handles(plan, by, used), loc="outside lower center", ncol=min(n, 6 if by == "sample" else 3),
+                   frameon=False, fontsize=8, handletextpad=0.3, columnspacing=1.2)
+    return fig, axes
+
+
+def _letter(ax, k, text):
+    ax.set_title(f"({'abcdefgh'[k]}) {text}", fontsize=10, pad=5)
+
+
+def gibbs(df: pd.DataFrame, title: str = "Gibbs diagram", by: str | None = None):
+    """Gibbs (1970) diagrams: TDS against Na/(Na + Ca) and Cl/(Cl + HCO3), by weight (mg/L)."""
+    from scipy.interpolate import splev, splprep
+
+    tds = _tds(df).to_numpy(float)
+    tds = np.where(tds > 0, tds, np.nan)
+    v = {i: pd.to_numeric(df[i], errors="coerce").to_numpy(float) if i in df else np.full(len(df), np.nan)
          for i in ("na", "ca", "cl", "hco3")}
-    fig, axes = plt.subplots(1, 2, figsize=(11, 6.5), sharey=True, layout="constrained")
-    n = 0
-    for ax, (a, b), lab in zip(axes, (("na", "ca"), ("cl", "hco3")),
-                               ("Na / (Na + Ca)", r"Cl / (Cl + HCO$_3$)")):
+    plan, by = _plan(df, by)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ratio = [v["na"] / (v["na"] + v["ca"]), v["cl"] / (v["cl"] + v["hco3"])]
+    used = np.isfinite(tds) & (np.isfinite(ratio[0]) | np.isfinite(ratio[1]))
+    fig, axes = _pair(title, plan, by, used, sharey=True)
+    for k, (ax, x, lab) in enumerate(zip(axes[0], ratio, ("Na$^+$ / (Na$^+$ + Ca$^{2+}$)",
+                                                          "Cl$^-$ / (Cl$^-$ + HCO$_3^-$)"))):
+        for pts in _GIBBS:
+            px, py = np.array(pts).T
+            tck, _ = splprep([px, np.log10(py)], s=0.002, k=3)
+            xs, ys = splev(np.linspace(0, 1, 200), tck)
+            ax.plot(xs, 10 ** np.array(ys), "k--", lw=0.9, zorder=3)
+        _scatter(ax, plan, x, tds)
         ax.set_yscale("log")
-        ax.set_ylim(1, 100000)
         ax.set_xlim(0, 1)
-        # Schematic "boomerang" of world surface waters, after Gibbs (1970): two arms to the right.
-        t = np.linspace(0, 1, 60)
-        for up in (1, -1):
-            ax.plot(0.03 + 0.95 * t ** 1.6, 10 ** (2.35 + up * (0.35 + 2.05 * t)), ls="--", lw=1, color="#7A8494")
-            ax.plot(0.42 + 0.56 * t ** 1.6, 10 ** (2.35 + up * 1.35 * t), ls="--", lw=1, color="#7A8494")
-        for x, y, s in ((0.98, 13000, "Evaporation"), (0.2, 60, "Rock\nweathering"), (0.98, 3.6, "Precipitation")):
-            ax.text(x, y, s, ha="right" if x > 0.5 else "center", va="center", fontsize=9, color="#5C6675")
-        k = 0
-        for i in df.index:
-            x = v[a].loc[i] / (v[a].loc[i] + v[b].loc[i]) if (v[a].loc[i] + v[b].loc[i]) else np.nan
-            if pd.notna(x) and tds.loc[i] > 0:
-                ax.scatter([x], [tds.loc[i]], s=42, label=q["label"].loc[i], **_style(k))
-                k += 1
-        n = max(n, k)
-        ax.set_xlabel(lab + ", mg/L", fontsize=10)
-        ax.grid(True, which="major", lw=0.3, color="#D5DAE1")
-    axes[0].set_ylabel("TDS (mg/L)", fontsize=10)
-    _legend(axes[1], n, loc="center left", bbox_to_anchor=(1.01, 0.5))
-    fig.suptitle(title + " (field outlines schematic, after Gibbs 1970)", fontsize=12, fontweight="bold", color=NAVY)
+        ax.set_ylim(1, 1e5)
+        ax.set_xlabel(lab + ", mg/L")
+        word = dict(ha="center", va="center", fontsize=9, fontweight="bold", zorder=6, path_effects=_halo())
+        ax.text(0.33, 105, "Rock weathering", **word)
+        ax.text(0.62, 26000, "Evaporation", **word)
+        ax.text(0.62, 3.0, "Precipitation", **word)
+        for a, b in (((0.80, 5200), (0.93, 24000)), ((0.82, 9.0), (0.94, 3.4))):
+            ax.annotate("", xy=b, xytext=a, arrowprops=dict(arrowstyle="-|>", lw=0.9), zorder=6)
+        _letter(ax, k, ("Cations", "Anions")[k])
+    axes[0, 0].set_ylabel("Total dissolved solids (mg/L)")
+    return fig
+
+
+def chadha(df: pd.DataFrame, title: str = "Chadha diagram", by: str | None = None):
+    """Chadha (1999) diagram, with the share of samples in each field for every group."""
+    from matplotlib.patches import Patch
+
+    c = chadha_xy(df)
+    plan, by = _plan(df, by)
+    used = np.isfinite(c["x"].to_numpy())
+    # The bars need groups: with one marker per sample, use the first grouping there is, else all together.
+    d = with_year(df)
+    bars, bar_by = (plan, by) if by != "sample" else _plan(d, next(iter(group_choices(d)[1:]), "all"))
+    fig, axes = _pair(title, plan, by, used, figsize=(9.6, 6.0), width_ratios=(1.25, 1))
+    ax = axes[0, 0]
+    ax.set_aspect("equal")
+    ax.set_xlim(-100, 100)
+    ax.set_ylim(-100, 100)
+    for (x, y), (_n, col) in zip(((0, 0), (0, -100), (-100, -100), (-100, 0)), CHADHA_FIELDS):
+        ax.add_patch(plt.Rectangle((x, y), 100, 100, fc=col, ec="none", alpha=0.35, zorder=0))
+    ax.axhline(0, color="black", lw=0.9, zorder=3)
+    ax.axvline(0, color="black", lw=0.9, zorder=3)
+    _scatter(ax, plan, c["x"], c["y"])
+    for t, x, y in (("1", 91, 91), ("2", 91, -91), ("3", -91, -91), ("4", -91, 91)):
+        ax.text(x, y, t, ha="center", va="center", fontsize=9, fontweight="bold", zorder=7,
+                bbox=dict(boxstyle="square,pad=0.25", fc="white", ec="black", lw=0.7))
+    ax.set_xticks(range(-100, 101, 50))
+    ax.set_yticks(range(-100, 101, 50))
+    ax.set_xlabel("(Ca$^{2+}$ + Mg$^{2+}$) - (Na$^+$ + K$^+$), % meq/L")
+    ax.set_ylabel("(HCO$_3^-$ + CO$_3^{2-}$) - (Cl$^-$ + SO$_4^{2-}$), % meq/L")
+    _letter(ax, 0, "Position of the samples")
+    ax = axes[0, 1]
+    _share_bars(ax, bars, bar_by, c["field"].to_numpy() - 1, [n for n, _ in CHADHA_FIELDS],
+                [col for _, col in CHADHA_FIELDS])
+    ax.legend(handles=[Patch(fc=col, ec="#888888", lw=0.4, label=f"{k} {n}".replace("HCO3", "HCO$_3$"))
+                       for k, (n, col) in enumerate(CHADHA_FIELDS, 1)], loc="upper center",
+              bbox_to_anchor=(0.45, -0.13), frameon=False, fontsize=8)
+    _letter(ax, 1, "Share of samples in each field")
+    return fig
+
+
+def _share_bars(ax, plan, by, cls, names, colors):
+    """Stacked bars: the share of each class (0, 1, 2 ...; negative = none) in every group."""
+    labels, n = [], 0
+    cls = np.asarray(cls)
+    for name, rows, _st in plan:
+        v = cls[rows]
+        v = v[v >= 0]
+        if not len(v):
+            continue
+        left = 0.0
+        for k in range(len(names)):
+            w = 100 * (v == k).mean()
+            if w:
+                ax.barh(n, w, left=left, height=0.7, color=colors[k], ec="white", lw=0.5)
+                if w >= 9:
+                    ax.text(left + w / 2, n, f"{w:.0f}", ha="center", va="center", fontsize=8)
+            left += w
+        labels.append(f"{name or 'All samples'}\n(n = {len(v)})")
+        n += 1
+    ax.set_yticks(range(n), labels, fontsize=8)
+    ax.set_ylim(n - 0.4, -0.6)
+    ax.set_xlim(0, 100)
+    ax.set_xlabel("Share of samples (%)")
+
+
+def ion_ratios(df: pd.DataFrame, title: str = "Ion ratios and exchange", by: str | None = None):
+    """Four bivariate plots that separate weathering, evaporation and ion exchange (meq/L)."""
+    q, ix = _parts(df), indices(df)
+    ok = q["ok"].to_numpy()
+    m = {c: np.where(ok, q[c].to_numpy(float), np.nan) for c in ("ca", "mg", "na", "nak", "alk", "cl", "so4")}
+    plan, by = _plan(df, by)
+    fig, axes = _pair(title, plan, by, ok, figsize=(9.2, 8.6), rows=2)
+    halo = _halo()
+
+    def loglog(ax, x, y, note):
+        pos = np.concatenate([x[x > 0], y[y > 0]]) if len(x) else np.array([1.0])
+        pos = pos[np.isfinite(pos)] if np.isfinite(pos).any() else np.array([1.0])
+        lo, hi = pos.min() / 1.8, pos.max() * 1.8
+        ax.plot([lo, hi], [lo, hi], "k--", lw=0.8, zorder=2)
+        _scatter(ax, plan, np.where(x > 0, x, np.nan), np.where(y > 0, y, np.nan))
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlim(lo, hi)
+        ax.set_ylim(lo, hi)
+        for axis in (ax.xaxis, ax.yaxis):
+            axis.set_major_locator(matplotlib.ticker.LogLocator(subs=(1, 2, 5)))
+            axis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%g"))
+            axis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+        ax.text(0.97, 0.04, note, transform=ax.transAxes, ha="right", fontsize=8, path_effects=halo, zorder=6)
+
+    ax = axes[0, 0]
+    loglog(ax, m["cl"], m["na"], "line 1:1, halite dissolution")
+    ax.set_xlabel("Cl$^-$ (meq/L)")
+    ax.set_ylabel("Na$^+$ (meq/L)")
+    _letter(ax, 0, "Na$^+$ against Cl$^-$")
+    ax = axes[0, 1]
+    loglog(ax, m["alk"] + m["so4"], m["ca"] + m["mg"], "line 1:1, carbonate and gypsum dissolution")
+    ax.set_xlabel("HCO$_3^-$ + CO$_3^{2-}$ + SO$_4^{2-}$ (meq/L)")
+    ax.set_ylabel("Ca$^{2+}$ + Mg$^{2+}$ (meq/L)")
+    _letter(ax, 1, "Carbonate and silicate weathering")
+    ax = axes[1, 0]
+    x, y = m["nak"] - m["cl"], m["ca"] + m["mg"] - m["alk"] - m["so4"]
+    f = np.isfinite(x) & np.isfinite(y)
+    note = ""
+    if f.sum() >= 5 and np.ptp(x[f]) > 0:
+        slope, cut = np.polyfit(x[f], y[f], 1)
+        r2 = np.corrcoef(x[f], y[f])[0, 1] ** 2
+        xs = np.array([x[f].min(), x[f].max()])
+        ax.plot(xs, cut + slope * xs, color="#C0392B", lw=1, zorder=3)
+        note = f"\nfitted slope {slope:.2f}, R$^2$ = {r2:.2f}"
+    _scatter(ax, plan, x, y)
+    ax.autoscale_view()
+    xl, yl = ax.get_xlim(), ax.get_ylim()
+    ax.plot(xl, [-xl[0], -xl[1]], "k--", lw=0.8, zorder=2)
+    ax.set_xlim(xl)
+    ax.set_ylim(yl[0] - 0.22 * (yl[1] - yl[0]), yl[1])
+    ax.text(0.03, 0.04, "dashed line: slope -1, cation exchange" + note, transform=ax.transAxes, fontsize=8,
+            path_effects=halo, zorder=6)
+    ax.set_xlabel("Na$^+$ + K$^+$ - Cl$^-$ (meq/L)")
+    ax.set_ylabel("Ca$^{2+}$ + Mg$^{2+}$ - HCO$_3^-$ - CO$_3^{2-}$ - SO$_4^{2-}$ (meq/L)")
+    _letter(ax, 2, "Cation exchange")
+    ax = axes[1, 1]
+    a, b = ix["cai_1"].to_numpy(float), ix["cai_2"].to_numpy(float)
+    _scatter(ax, plan, a, b)
+    ax.axhline(0, color="black", lw=0.7, zorder=2)
+    ax.axvline(0, color="black", lw=0.7, zorder=2)
+    f = np.isfinite(a) & np.isfinite(b)
+    if f.any():
+        # The tails (Cl near zero) would squeeze everything else: show the 1st to 99th percentile.
+        for v, lim in ((a[f], ax.set_xlim), (b[f], ax.set_ylim)):
+            lo, hi = np.percentile(v, [1, 99]) if f.sum() > 50 else (v.min(), v.max())
+            lo, hi = min(lo, 0), max(hi, 0)
+            pad = 0.12 * (hi - lo) or 0.1
+            lim(lo - pad, hi + (0.3 if lim == ax.set_ylim else 0.12) * ((hi - lo) or 0.1))
+        rev = 100 * ((a[f] > 0) & (b[f] > 0)).mean()
+        base = 100 * ((a[f] < 0) & (b[f] < 0)).mean()
+        ax.text(0.03, 0.96, f"above zero, reverse exchange: {rev:.0f} % of samples\n"
+                f"below zero, base exchange: {base:.0f} % of samples", transform=ax.transAxes, va="top", fontsize=8,
+                path_effects=halo, zorder=6)
+    ax.set_xlabel("CAI-1")
+    ax.set_ylabel("CAI-2")
+    _letter(ax, 3, "Chloro-alkaline indices")
+    for ax in axes.flat:
+        ax.grid(True, lw=0.3, color="#E1E5EA")
+        ax.set_axisbelow(True)
     return fig
 
 
@@ -464,83 +828,99 @@ def _needs_ec(ax, title):
     ax.text(0.5, 0.5, "This diagram needs EC (µS/cm) for the samples", ha="center", va="center",
             transform=ax.transAxes)
     ax.set_axis_off()
-    ax.set_title(title, fontsize=13, fontweight="bold", color=NAVY, loc="left")
+    _title(ax, title)
     return ax.figure
 
 
-def ussl(df: pd.DataFrame, res: pd.DataFrame | None = None, ax=None, title: str = "USSL salinity and sodium hazard"):
-    """US Salinity Laboratory diagram: SAR against EC, with the C1-C4 and S1-S4 classes."""
+def ussl(df: pd.DataFrame, ax=None, title: str = "USSL salinity and sodium hazard", by: str | None = None):
+    """US Salinity Laboratory diagram (Richards 1954): SAR against EC, classes C1-C4 and S1-S4."""
+    from matplotlib.patches import Patch
+
     if ax is None:
-        _, ax = plt.subplots(figsize=(9, 7))
-    ec, sar = _ec(df), indices(df)["sar"]
-    if not ec.notna().any():
+        _, ax = plt.subplots(figsize=(8.6, 6.6), layout="constrained")
+    ec, sar = _ec(df).to_numpy(float), indices(df)["sar"].to_numpy(float)
+    if not np.isfinite(ec).any():
         return _needs_ec(ax, title)
-    e = np.logspace(2, math.log10(5000), 100)
-    top = max(32.0, _nice_max(np.nanmax(sar) * 1.1) if sar.notna().any() else 32.0)
-    prev = np.zeros_like(e)
-    for (a, b), col in zip(USSL_LINES + ((None, None),), ("#EAF4EA", "#FBF5DC", "#FBE6D2", "#F6D5D3")):
-        line = np.full_like(e, top) if a is None else a - b * np.log10(e)
-        ax.fill_between(e, prev, np.maximum(line, prev), color=col, zorder=0)
-        if a is not None:
-            ax.plot(e, line, color="#666666", lw=0.9)
-        prev = np.maximum(line, prev)
-    for v in (250, 750, 2250):
-        ax.axvline(v, color="#666666", lw=0.9)
-    for x, s in ((158, "C1\nlow"), (433, "C2\nmedium"), (1299, "C3\nhigh"), (3354, "C4\nvery high")):
-        ax.text(x, top * 0.985, s, ha="center", va="top", fontsize=8.5, color="#444444")
-    for y, s in ((4, "S1 low"), (13, "S2 medium"), (21, "S3 high"), (28, "S4 very high")):
-        ax.text(104, y, s, fontsize=8.5, color="#444444", va="center")
-    lab, k = _parts(df)["label"], 0
-    for i in df.index:
-        if pd.notna(ec.loc[i]) and pd.notna(sar.loc[i]):
-            ax.scatter([np.clip(ec.loc[i], 100, 5000)], [sar.loc[i]], s=46, label=lab.loc[i], **_style(k))
-            k += 1
+    top = max(32.0, _nice_max(np.nanmax(sar) * 1.1) if np.isfinite(sar).any() else 32.0)
+    right = max(5000.0, _nice_max(np.nanmax(ec) * 1.1))
+    bounds = (100, 250, 750, 2250, right)
+    cols = ("#DBEAF7", "#9EC5E6", "#5C95C7")
+    lines = [lambda x: np.zeros_like(x)] + [lambda x, a=a, b=b: np.maximum(a - b * np.log10(x), 0)
+                                           for a, b in USSL_LINES] + [lambda x: np.full_like(x, top)]
+    for c in range(4):
+        x = np.logspace(math.log10(bounds[c]), math.log10(bounds[c + 1]), 40)
+        for s in range(4):
+            shade = 0 if c <= 1 and s <= 1 else (2 if c == 3 or s == 3 else 1)
+            ax.fill_between(x, lines[s](x), lines[s + 1](x), color=cols[shade], lw=0, zorder=0)
+    x = np.logspace(2, math.log10(right), 200)
+    for f in lines[1:4]:
+        ax.plot(x, f(x), color="black", lw=0.7, zorder=2)
+    for v in bounds[1:4]:
+        ax.axvline(v, color="black", lw=0.7, zorder=2)
+    plan, by = _plan(df, by)
+    used = _scatter(ax, plan, np.where(ec > 0, np.maximum(ec, 100), np.nan), sar)
     ax.set_xscale("log")
-    ax.set_xlim(100, 5000)
-    ax.set_xticks([100, 250, 750, 2250, 5000], ["100", "250", "750", "2250", "5000"])
+    ax.set_xlim(100, right)
+    ax.set_xticks(bounds, [f"{v:g}" for v in bounds])
     ax.minorticks_off()
     ax.set_ylim(0, top)
-    ax.set_xlabel("EC (µS/cm): salinity hazard")
-    ax.set_ylabel("SAR: sodium hazard")
-    ax.set_title(title, fontsize=13, fontweight="bold", color=NAVY, loc="left")
-    _legend(ax, k, loc="center left", bbox_to_anchor=(1.01, 0.5))
+    ax.set_xlabel("Salinity hazard: EC (µS/cm at 25 °C)")
+    ax.set_ylabel("Sodium hazard: SAR")
+    # Class names stand outside the frame, clear of the samples
+    for c, s in enumerate(("C1\nLow", "C2\nMedium", "C3\nHigh", "C4\nVery high")):
+        ax.text(math.sqrt(bounds[c] * bounds[c + 1]), 1.01, s, transform=ax.get_xaxis_transform(), ha="center",
+                va="bottom", fontsize=8.5)
+    ends = [float(f(np.array([right]))[0]) for f in lines]
+    for s, t in enumerate(("S1", "S2", "S3", "S4")):
+        ax.text(1.012, (ends[s] + ends[s + 1]) / 2 if s < 3 else (ends[3] + top) / 2, t,
+                transform=ax.get_yaxis_transform(), va="center", fontsize=8.5)
+    leg = ax.legend(handles=[Patch(fc=c, ec="black", lw=0.4, label=t) for c, t in
+                             zip(cols, ("Suitable", "Doubtful", "Unsuitable"))], title="For irrigation",
+                    loc="upper left", bbox_to_anchor=(1.06, 1.0), frameon=False, fontsize=8, title_fontsize=8.5)
+    _keep(ax, leg)
+    n = len(_handles(plan, by, used))
+    _legend(ax, plan, by, used, loc="upper left", bbox_to_anchor=(1.06, 0.84), ncol=1 if n <= 24 else 2)
+    if title:
+        ax.set_title(title, fontsize=12, fontweight="bold", color=NAVY, loc="left", pad=32)
     return ax.figure
 
 
-def wilcox(df: pd.DataFrame, res: pd.DataFrame | None = None, ax=None, title: str = "Wilcox irrigation classes"):
-    """% Na against EC, shaded by the class limits of Wilcox (1955)."""
+def wilcox(df: pd.DataFrame, ax=None, title: str = "Wilcox irrigation classes", by: str | None = None):
+    """Wilcox (1955) diagram: % Na against EC with its five zones."""
+    from matplotlib.patches import Patch
+
     if ax is None:
-        _, ax = plt.subplots(figsize=(9, 7))
-    ec, na = _ec(df), indices(df)["na_pct"]
-    if not ec.notna().any():
+        _, ax = plt.subplots(figsize=(8.6, 6.4), layout="constrained")
+    ec, na = _ec(df).to_numpy(float), indices(df)["na_pct"].to_numpy(float)
+    if not np.isfinite(ec).any():
         return _needs_ec(ax, title)
-    xmax = max(3500.0, _nice_max(ec.max() * 1.05))
-    xs, ys = (0,) + WILCOX_EC + (xmax,), (0,) + WILCOX_NA + (100,)
-    cols = ("#D9EED9", "#EAF4DA", "#FBF5DC", "#FBE6D2", "#F6D5D3")
-    for a in range(5):
-        for b in range(5):
-            ax.fill_between([xs[a], xs[a + 1]], ys[b], ys[b + 1], color=cols[max(a, b)], lw=0, zorder=0)
-    for v in WILCOX_EC:
-        ax.axvline(v, color="#888888", lw=0.6)
-    for v in WILCOX_NA:
-        ax.axhline(v, color="#888888", lw=0.6)
-    handles = [plt.Rectangle((0, 0), 1, 1, fc=c, ec="#888888") for c in cols]
-    first = ax.legend(handles, WILCOX_NAMES, title="Class", fontsize=8, title_fontsize=8, frameon=False,
-                      loc="upper left", bbox_to_anchor=(1.01, 1.0))
-    lab, k, pts = _parts(df)["label"], 0, []
-    for i in df.index:
-        if pd.notna(ec.loc[i]) and pd.notna(na.loc[i]):
-            pts.append(ax.scatter([ec.loc[i]], [na.loc[i]], s=46, label=lab.loc[i], **_style(k)))
-            k += 1
-    if 0 < k <= 30:
-        ax.legend(handles=pts, fontsize=7, frameon=False, loc="upper left", bbox_to_anchor=(1.01, 0.68))
-        ax.add_artist(first)
-    ax.set_xlim(0, xmax)
+    right = max(5000.0, _nice_max(np.nanmax(ec) * 1.05))
+    for _n, col, pts in WILCOX_ZONES:
+        pts = [(right if x == 5000 else x, y) for x, y in pts]
+        ax.add_patch(Polygon(pts, closed=True, fc=col, ec="black", lw=0.7, alpha=0.75, zorder=0))
+    plan, by = _plan(df, by)
+    used = _scatter(ax, plan, ec, na)
+    ax.set_xlim(0, right)
     ax.set_ylim(0, 100)
-    ax.set_xlabel("EC (µS/cm)")
+    ax.set_xlabel("EC (µS/cm at 25 °C)")
     ax.set_ylabel("Na (%)")
-    ax.set_title(title, fontsize=13, fontweight="bold", color=NAVY, loc="left")
+    leg = ax.legend(handles=[Patch(fc=c, ec="black", lw=0.4, alpha=0.75, label=n) for n, c, _p in WILCOX_ZONES],
+                    title="Zone", loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, fontsize=8,
+                    title_fontsize=8.5)
+    _keep(ax, leg)
+    _side_legend(ax, plan, by, used, 0.76)
+    _title(ax, title)
     return ax.figure
+
+
+def publication_style():
+    """Context for figures in a paper's typeface: Times New Roman, or the nearest serif installed."""
+    from matplotlib import font_manager
+
+    have = {f.name for f in font_manager.fontManager.ttflist}
+    names = [n for n in ("Times New Roman", "Liberation Serif", "Tinos", "STIXGeneral", "DejaVu Serif") if n in have]
+    # Named fonts, not the "serif" alias: the alias is looked up again when the figure is saved later.
+    return matplotlib.rc_context({"font.family": names or ["serif"], "mathtext.fontset": "stix"})
 
 
 def save_piper(project, path: Path | str) -> Path:
@@ -550,7 +930,7 @@ def save_piper(project, path: Path | str) -> Path:
     if not len(project.water_quality):
         raise ValueError("Project has no water quality data")
     fig = piper_figure(project.water_quality, title=f"Piper diagram: {project.name}")
-    fig.savefig(out, dpi=300, bbox_inches="tight")
+    fig.savefig(out, dpi=700, bbox_inches="tight")
     plt.close(fig)
     return out
 

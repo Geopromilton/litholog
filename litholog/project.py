@@ -17,7 +17,7 @@ TABLE_COLUMNS = {
     "water_levels": ["borehole_id", "date", "depth"],
     "downhole": ["borehole_id", "depth", "parameter", "value", "unit"],
     "geotech": ["borehole_id", "from", "to", "spt_n", "n60", "rqd", "recovery", "weathering"],
-    "water_quality": ["borehole_id", "date", "ca", "mg", "na", "k", "cl", "so4", "hco3", "co3", "no3", "ph", "tds", "ec"],
+    "water_quality": ["borehole_id", "date", "ca", "mg", "na", "k", "cl", "so4", "hco3", "co3", "no3", "f", "ph", "temp", "tds", "ec"],
     "survey": ["borehole_id", "depth", "dip", "azimuth"],
     "assays": ["borehole_id", "from", "to"],
     "fractures": ["borehole_id", "depth", "dip", "dip_direction", "aperture", "yield", "remarks"],

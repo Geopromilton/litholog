@@ -218,7 +218,8 @@ def interpolate(px, py, pv, gx, gy, method="idw", power: float = 2.0):
         near = griddata((px, py), pv, (tx, ty), method="nearest")
         out = np.where(np.isnan(out), near, out)
     else:
-        out = _ordinary_kriging(px, py, pv, tx, ty, spec.variogram, spec.nugget, spec.sill, spec.range)
+        out = _ordinary_kriging(px, py, pv, tx, ty, spec.variogram, spec.nugget, spec.sill, spec.range,
+                                spec.neighbours, spec.radius)
     return out.reshape(X.shape)
 
 
@@ -292,13 +293,18 @@ def _variogram(kind, h, nugget, sill, rng):
     return np.where(h == 0, 0.0, g)
 
 
-def _ordinary_kriging(px, py, pv, tx, ty, kind="spherical", nugget=None, sill=None, rng=None):
+def _ordinary_kriging(px, py, pv, tx, ty, kind="spherical", nugget=None, sill=None, rng=None,
+                      neighbours=None, radius=None):
+    """Ordinary kriging, with all the points or only the N nearest and/or those within ``radius``."""
     n = len(pv)
     f_nug, f_sill, f_rng = fit_variogram(px, py, pv)
     nug = f_nug if nugget is None else float(nugget)
     sill = f_sill if sill is None else float(sill)
     rng = f_rng if rng is None else float(rng)
     d = np.hypot(px[:, None] - px[None, :], py[:, None] - py[None, :])
+    if (neighbours and 0 < int(neighbours) < n) or radius:
+        return _local_kriging(px, py, pv, tx, ty, _variogram(kind, d, nug, sill, rng),
+                              lambda h: _variogram(kind, h, nug, sill, rng), int(neighbours or n), radius)
     K = np.ones((n + 1, n + 1))
     K[:n, :n] = _variogram(kind, d, nug, sill, rng)
     K[n, n] = 0.0
@@ -309,6 +315,51 @@ def _ordinary_kriging(px, py, pv, tx, ty, kind="spherical", nugget=None, sill=No
         w = np.linalg.lstsq(K, rhs, rcond=None)[0]
         out[s:s + 20000] = w[:n].T @ pv
     return out
+
+
+def _local_kriging(px, py, pv, tx, ty, gamma, model, k, radius=None):
+    """Ordinary kriging of each target from its own neighbourhood (nearest point if none is in reach)."""
+    k = max(1, min(k, len(pv)))
+    out = np.empty(len(tx))
+    size = max(1, int(4e6 / (k + 1) ** 2))
+    for s in range(0, len(tx), size):
+        d = np.hypot(tx[s:s + size, None] - px[None, :], ty[s:s + size, None] - py[None, :])
+        near = np.argsort(d, axis=1, kind="stable")[:, :k]
+        dn = np.take_along_axis(d, near, axis=1)
+        use = np.ones(dn.shape, bool) if not radius else dn <= float(radius)
+        use[:, 0] = True
+        A = np.ones((len(d), k + 1, k + 1))
+        A[:, :k, :k] = gamma[near[:, :, None], near[:, None, :]]
+        A[:, k, k] = 0.0
+        b = np.ones((len(d), k + 1))
+        b[:, :k] = model(dn)
+        # A neighbour outside the radius gets its own row "weight = 0"
+        r, c = np.nonzero(~use)
+        A[r, c, :] = 0.0
+        A[r, :, c] = 0.0
+        A[r, c, c] = 1.0
+        b[r, c] = 0.0
+        try:
+            w = np.linalg.solve(A, b[..., None])[..., 0]
+        except np.linalg.LinAlgError:  # two boreholes at one place
+            w = np.stack([np.linalg.lstsq(m, v, rcond=None)[0] for m, v in zip(A, b)])
+        out[s:s + size] = (w[:, :k] * pv[near]).sum(1)
+    return out
+
+
+def leave_one_out(px, py, pv, method="kriging"):
+    """Each point estimated from the others. Returns (estimates, R2); R2 may be below zero."""
+    px, py, pv = (np.asarray(a, float) for a in (px, py, pv))
+    est = np.full(len(pv), np.nan)
+    for i in range(len(pv)):
+        o = np.arange(len(pv)) != i
+        try:
+            est[i] = interpolate(px[o], py[o], pv[o], [px[i]], [py[i]], method)[0, 0]
+        except Exception:  # noqa: BLE001 - e.g. too few points for a triangulation
+            pass
+    ok = np.isfinite(est)
+    ss = ((pv[ok] - pv[ok].mean()) ** 2).sum() if ok.sum() > 2 else 0.0
+    return est, (float(1 - ((pv[ok] - est[ok]) ** 2).sum() / ss) if ss > 0 else float("nan"))
 
 
 def grid_attribute(project: Project, attr: str, method: str = "idw", cell: float | None = None,

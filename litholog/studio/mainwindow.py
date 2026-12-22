@@ -47,6 +47,7 @@ from . import theme
 from . import viewer3d
 from .viewer3d import Viewer3D
 from . import widgets
+from .chemdoc import ChemDoc
 from .widgets import FigureDoc, Job, Ribbon
 from .. import __version__
 from .logo import app_icon
@@ -342,85 +343,6 @@ class StratDialog(QDialog):
             if it.checkState() == Qt.Checked:
                 res.append(it.data(Qt.UserRole))
         return res
-
-
-class ChemDoc(QWidget):
-    DIAGRAMS = ('Piper', 'Durov', 'Stiff', 'USSL', 'Wilcox', 'Gibbs', 'Results table')
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.df = None
-        self.title = ""
-        v = QVBoxLayout(self)
-        v.setContentsMargins(0, 8, 0, 0)
-        
-        top = QHBoxLayout()
-        top.addWidget(QLabel("Diagram:"))
-        self.combo = QComboBox()
-        self.combo.addItems(self.DIAGRAMS)
-        self.combo.currentIndexChanged.connect(self._show)
-        top.addWidget(self.combo)
-        top.addWidget(QLabel("Analysis ▸ Hydrochemistry to open water-quality data."))
-        top.addStretch()
-        v.addLayout(top)
-        
-        self.fig = FigureDoc("")
-        self.table = QTableWidget()
-        self.table.hide()
-        v.addWidget(self.fig)
-        v.addWidget(self.table)
-        
-    def set_data(self, df, title=""):
-        self.df = df
-        self.title = title
-        self._show()
-        
-    def _show(self):
-        if self.df is None:
-            return
-        import matplotlib.pyplot as plt
-        from .. import hydrochem as hc
-        
-        name = self.combo.currentText()
-        res = hc.analyse(self.df)
-        if name == 'Results table':
-            self.fig.hide()
-            self.table.show()
-            cols = [c for c in res.columns if not c.endswith('_meq')]
-            self.table.setColumnCount(len(cols))
-            self.table.setRowCount(len(res))
-            self.table.setHorizontalHeaderLabels(cols)
-            for i, (_, row) in enumerate(res[cols].iterrows()):
-                for j, col in enumerate(cols):
-                    self.table.setItem(i, j, QTableWidgetItem(str(row[col])))
-            self.table.resizeColumnsToContents()
-            return
-
-        self.table.hide()
-        self.fig.show()
-
-        has_ec = ('ec' in self.df) and self.df['ec'].notna().any()
-        fig = None
-        if name == 'Stiff':
-            fig = hc.stiff(self.df)
-        elif name == 'Gibbs':
-            fig = hc.gibbs(self.df)
-        else:
-            fig, ax = plt.subplots(figsize=(10, 7.4), layout="constrained")
-            if name == 'Piper':
-                t = f"Piper diagram - {self.title}" if self.title else "Piper diagram"
-                hc.piper(self.df, ax, t)
-            elif name == 'Durov':
-                hc.durov(self.df, ax)
-            elif name in ('USSL', 'Wilcox') and not has_ec:
-                ax.text(0.5, 0.5, "EC is needed for this diagram", ha='center', transform=ax.transAxes)
-                ax.set_axis_off()
-            elif name == 'USSL':
-                hc.ussl(self.df, res, ax)
-            elif name == 'Wilcox':
-                hc.wilcox(self.df, res, ax)
-
-        if fig:
-            self.fig.set_figure(fig)
 
 
 class ExportImageDialog(QDialog):
@@ -993,6 +915,7 @@ class MainWindow(QMainWindow):
         self.doc_fence = FigureDoc("Sections ▸ Fence diagram.")
         self.doc_map = FigureDoc("Maps ▸ New map to draw a contour map.")
         self.doc_chem = ChemDoc()
+        self.doc_chem.open_requested.connect(self.open_chemistry)
         self.doc_fract = FigureDoc("Analysis ▸ Fractures (needs a Fractures sheet in the data).")
         self.doc_valid = FigureDoc("Analysis ▸ Cross-validation: how well the model predicts each borehole.")
         self.doc_mining = FigureDoc("3D Model ▸ Grade-Tonnage to evaluate cut-off grades.")
@@ -2289,27 +2212,38 @@ class MainWindow(QMainWindow):
         self.run("Building stratigraphic model", work, done)
 
     def hydrochemistry(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Water-quality data",
-            "",
-            "Chemistry (*.xlsx *.xls *.csv)"
-        )
-        if path:
-            from .. import hydrochem as lhc
-            try:
-                df = lhc.load_chemistry(path)
-                res = lhc.analyse(df)
-                self.chem_results = res
-                self.doc_chem.set_data(df, title=self._title())
-                self.docs.setCurrentWidget(self.doc_chem)
-                types = ", ".join(f"{k}: {v}" for k, v in res["water_type"].value_counts().items())
-                self.log(f"Hydrochemistry: {len(df)} samples; water types {types}")
-                bad = res[~res["balance_ok_5pct"]]["sample"].tolist() if "balance_ok_5pct" in res.columns else []
-                if bad:
-                    self.log(f"  ionic balance outside ±5 %: {', '.join(str(s) for s in bad)}")
-            except Exception as e:
-                QMessageBox.warning(self, "Hydrochemistry", f"Could not load chemistry data: {e}")
+        """The project's own WaterQuality sheet when it has one, else a file."""
+        wq = self.project.water_quality if self.project is not None else None
+        ions = ["ca", "mg", "na", "hco3", "cl", "so4"]
+        if wq is not None and len(wq) and wq[ions].notna().any(axis=None):
+            self._set_chemistry(wq, "the WaterQuality sheet")
+        else:
+            self.open_chemistry()
+
+    def open_chemistry(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Water-quality data", "", "Chemistry (*.xlsx *.xls *.csv)")
+        if not path:
+            return
+        from .. import hydrochem as lhc
+        try:
+            df = lhc.load_chemistry(path)
+        except Exception as e:  # noqa: BLE001 - whatever is wrong with the file, say so
+            QMessageBox.warning(self, "Hydrochemistry", f"Could not load chemistry data: {e}")
+            return
+        self._set_chemistry(df, Path(path).name)
+
+    def _set_chemistry(self, df, source):
+        from .. import hydrochem as lhc
+        self.doc_chem.set_data(df, title=self._title(), project=self.project, boundary=self.boundary)
+        self.chem_results = res = self.doc_chem.results
+        self.docs.setCurrentWidget(self.doc_chem)
+        types = ", ".join(f"{k}: {v}" for k, v in res["water_type"].value_counts().items())
+        self.log(f"Hydrochemistry: {len(df)} samples from {source}; water types {types}")
+        off = res["cbe_pct"].abs() > 5
+        if off.any():
+            names = [lhc.sample_label(r, i + 1) for i, (_, r) in enumerate(res.iterrows()) if off.iloc[i]]
+            more = f" and {len(names) - 12} more" if len(names) > 12 else ""
+            self.log(f"  ionic balance outside 5 %: {', '.join(names[:12])}{more}")
 
     def show_fractures(self):
         if not self.need_project():
