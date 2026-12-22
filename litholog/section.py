@@ -224,16 +224,19 @@ def section_figure(project: Project, line: SectionLine, legend: Legend | None = 
                     ax.plot([st.s - 1.1 * half, st.s - 1.1 * half], [z_bot, z_top], color=col, lw=1.4, zorder=9.5)
                     ax.plot([st.s + 1.1 * half, st.s + 1.1 * half], [z_bot, z_top], color=col, lw=1.4, zorder=9.5)
 
+        if us and bh.is_deviated:  # trace of an inclined hole, projected onto the section line
+            tr = _projected_trace(line, st, bh, datum)
+            ax.plot(tr[:, 0], tr[:, 1], color="#B03A2E", lw=1.0, ls=(0, (3, 1.5)), zorder=9.8)
         wl = bh.water_levels.dropna(subset=["depth"])
         if len(wl) and us:
-            z = (bh.elevation if (datum == "elevation" and bh.has_elevation) else 0) - wl.iloc[-1]["depth"]
+            z = (bh.elevation if (datum == "elevation" and bh.has_elevation) else 0) - bh.latest_water_level
             ax.plot([st.s - 2.5 * half, st.s + 2.5 * half], [z, z], color=WATER, lw=1.0, zorder=8)
     wl_pts = []
     for (st, bh), us in zip(holes, unit_sets):
         wl = bh.water_levels.dropna(subset=["depth"])
         if len(wl) and us:
             base = bh.elevation if (datum == "elevation" and bh.has_elevation) else 0
-            wl_pts.append((st.s, base - wl.iloc[-1]["depth"]))
+            wl_pts.append((st.s, base - bh.latest_water_level))
     if len(wl_pts) >= 2:
         ax.plot(*zip(*wl_pts), color=WATER, lw=0.9, ls=(0, (6, 3)), zorder=7.5)
 
@@ -267,6 +270,18 @@ def section_figure(project: Project, line: SectionLine, legend: Legend | None = 
                      "(units joined by sequence and elevation; unmatched units pinch out half-way)",
              fontsize=6, color="#777777", va="center")
     return fig
+
+
+def _projected_trace(line, st, bh, datum):
+    """(distance along the section, elevation) down an inclined hole."""
+    p = bh.path(np.linspace(0, bh.depth, 40))
+    v = np.asarray(line.vertices, float)
+    cum = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(v, axis=0).T))])
+    k = int(np.clip(np.searchsorted(cum, st.s, side="right") - 1, 0, len(v) - 2))
+    d = v[k + 1] - v[k]
+    d = d / (np.hypot(*d) or 1.0)
+    z = p[:, 2] - (0.0 if datum == "elevation" and bh.has_elevation else p[0, 2])
+    return np.column_stack([st.s + (p[:, :2] - p[0, :2]) @ d, z])
 
 
 def _nice_ve(v):

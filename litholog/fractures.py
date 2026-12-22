@@ -1,6 +1,3 @@
-# Source Generated with Decompyle++
-# File: fractures.pyc (Python 3.12)
-
 '''Fracture analysis: rose diagram, stereonet (poles + density), frequency and water strikes.
 
 Fractures sheet: Borehole ID, Depth, Dip (0-90°), Dip direction (0-360°),
@@ -13,7 +10,8 @@ import numpy as np
 import pandas as pd
 NAVY = '#1F3A5F'
 
-def table(project = None):
+def table(project):
+    """Fractures with a dip and dip direction, cleaned for plotting."""
     f = project.fractures.dropna(subset = [
         'dip',
         'dip_direction']).copy()
@@ -47,7 +45,7 @@ def _pole_xy(dip, dipdir):
     return (r * np.sin(trend), r * np.cos(trend))
 
 
-def _great_circle(dip, dipdir, n = (90,)):
+def _great_circle(dip, dipdir, n=90):
     '''Plane trace on an equal-area lower-hemisphere net.'''
     dp = np.radians(dip)
     dd = np.radians(dipdir)
@@ -132,7 +130,7 @@ def frequency(ax, f, bin_m=2.0):
     return ax
 
 
-def fracture_report(project = None, path = None, borehole = None, title = (None, '')):
+def fracture_report(project, path, borehole = None, title = None):
     import matplotlib.pyplot as plt
     fig = fracture_figure(project, borehole, title)
     path = Path(path)
@@ -142,7 +140,7 @@ def fracture_report(project = None, path = None, borehole = None, title = (None,
     return path
 
 
-def fracture_figure(project = None, borehole = None, title = None):
+def fracture_figure(project, borehole = None, title = None):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -171,7 +169,7 @@ def fracture_figure(project = None, borehole = None, title = None):
         0.62])
     frequency(ax3, f)
     scope = f'''borehole {borehole}''' if borehole else f'''{f['borehole_id'].nunique()} boreholes'''
-    fig.text(0.04, 0.93, f'''FRACTURE ANALYSIS{' – ' + title if title else ''}''', fontsize = 14, fontweight = 'bold', color = NAVY)
+    fig.text(0.04, 0.93, f'''FRACTURE ANALYSIS{' - ' + title if title else ''}''', fontsize = 14, fontweight = 'bold', color = NAVY)
     mean_dd = np.degrees(np.arctan2(np.sin(np.radians(f['dip_direction'])).mean(), np.cos(np.radians(f['dip_direction'])).mean())) % 360
     fig.text(0.04, 0.885, f'''{len(f)} fractures from {scope} · mean dip {f['dip'].mean():.0f}° · vector-mean dip direction {mean_dd:.0f}° · water strikes: {int((f['yield'].fillna(0) > 0).sum())}''', fontsize = 9, color = '#444444')
     fig.text(0.04, 0.03, 'Equal-area (Schmidt) net, lower hemisphere. Strike rose uses the right-hand rule (strike = dip direction − 90°), plotted bidirectionally.', fontsize = 7, color = '#777777')

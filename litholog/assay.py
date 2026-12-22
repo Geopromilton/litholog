@@ -1,7 +1,8 @@
-"""Mining interval assays and downhole length-weighted compositing.
+"""Downhole compositing of assays.
 
-Implements Surpac-style downhole run-of-hole and bench compositing
-with length-weighted grade averaging and top-cut outlier capping.
+Length-weighted composites with top cuts. A composite is only given a grade where enough of its
+length was assayed, so an unsampled gap is never filled with the grade beside it. With ``contacts``
+the composites start again at every contact, so no composite mixes two geological domains.
 """
 
 from __future__ import annotations
@@ -18,84 +19,76 @@ def composite_assays(
     min_length: float = 0.5,
     elements: Optional[list[str]] = None,
     top_cuts: Optional[dict[str, float]] = None,
+    min_coverage: float = 0.5,
+    contacts: Optional[dict] = None,
 ) -> pd.DataFrame:
-    """Compute fixed-length downhole composites with length-weighted averaging.
+    """Fixed-length downhole composites.
 
     Parameters
     ----------
-    df : pd.DataFrame
-        Assays table with columns: borehole_id, from, to, and one or more grade elements.
-    composite_length : float, default 1.0
-        Target composite interval length (m).
-    min_length : float, default 0.5
-        Minimum length to retain a composite (shorter end-of-hole intervals dropped).
-    elements : list of str, optional
-        List of numeric grade columns to composite. If None, auto-detects numeric columns.
-    top_cuts : dict, optional
-        Maximum allowable grade cap per element, e.g. {"Au": 25.0}.
+    df : table with borehole_id, from, to and one or more grade columns.
+    composite_length : target composite length (m).
+    min_length : a shorter piece left at the end of a hole or domain is dropped (m).
+    elements : grade columns; every numeric column when omitted.
+    top_cuts : highest value allowed per element before averaging, e.g. {"Au": 25.0}.
+    min_coverage : share of a composite's length that must be assayed for it to get a grade.
+    contacts : {borehole_id: [depth, ...]} depths where compositing starts again.
     """
+    core = ["borehole_id", "from", "to", "length", "mid"]
+    if composite_length <= 0:
+        raise ValueError("Composite length must be greater than zero")
     if df.empty:
-        return pd.DataFrame(columns=["borehole_id", "from", "to", "length", "mid"])
-
+        return pd.DataFrame(columns=core + list(elements or []))
     top_cuts = top_cuts or {}
-    core_cols = {"borehole_id", "from", "to", "length", "mid"}
     if elements is None:
-        elements = [c for c in df.columns if c not in core_cols and pd.api.types.is_numeric_dtype(df[c])]
+        elements = [c for c in df.columns if c not in core and pd.api.types.is_numeric_dtype(df[c])]
 
-    composites = []
-    for bid, group in df.groupby("borehole_id", sort=False):
-        g = group.sort_values("from").dropna(subset=["from", "to"]).copy()
+    rows = []
+    for bid, g in df.groupby("borehole_id", sort=False):
+        g = g.dropna(subset=["from", "to"])
+        g = g[g["to"] > g["from"]].sort_values("from")
         if g.empty:
             continue
-        start_d = float(g["from"].min())
-        end_d = float(g["to"].max())
+        f, t = g["from"].to_numpy(float), g["to"].to_numpy(float)
+        V = np.column_stack([pd.to_numeric(g[e], errors="coerce").to_numpy(float) for e in elements]) \
+            if elements else np.empty((len(g), 0))
+        for j, e in enumerate(elements):
+            if e in top_cuts:
+                V[:, j] = np.minimum(V[:, j], top_cuts[e])  # NaN stays NaN
+        start, end = f.min(), t.max()
+        stops = [start] + sorted(c for c in set((contacts or {}).get(bid, ())) if start < c < end) + [end]
+        for a, b in zip(stops[:-1], stops[1:]):
+            n = int(np.ceil((b - a) / composite_length - 1e-9))
+            for i in range(n):
+                c0 = a + i * composite_length
+                c1 = min(c0 + composite_length, b)
+                if c1 - c0 < min(min_length, composite_length) - 1e-9:
+                    continue
+                w = np.clip(np.minimum(t, c1) - np.maximum(f, c0), 0, None)
+                if w.sum() <= 0:
+                    continue
+                row = {"borehole_id": bid, "from": round(c0, 3), "to": round(c1, 3),
+                       "length": round(c1 - c0, 3), "mid": round((c0 + c1) / 2, 3)}
+                for j, e in enumerate(elements):
+                    ok = np.isfinite(V[:, j])
+                    got = w[ok].sum()
+                    enough = got > 0 and got >= min_coverage * (c1 - c0) - 1e-9
+                    row[e] = float(w[ok] @ V[ok, j] / got) if enough else np.nan
+                rows.append(row)
+    return pd.DataFrame(rows, columns=core + list(elements))
 
-        # Generate regular composite bounds
-        comp_edges = np.arange(start_d, end_d + composite_length, composite_length)
-        if len(comp_edges) < 2:
-            continue
 
-        for i in range(len(comp_edges) - 1):
-            c_from = comp_edges[i]
-            c_to = min(comp_edges[i + 1], end_d)
-            c_len = c_to - c_from
-            if c_len < min_length:
-                continue
-
-            # Find overlapping raw assay intervals
-            overlaps = g[(g["from"] < c_to) & (g["to"] > c_from)].copy()
-            if overlaps.empty:
-                continue
-
-            comp_row = {
-                "borehole_id": bid,
-                "from": round(c_from, 3),
-                "to": round(c_to, 3),
-                "length": round(c_len, 3),
-                "mid": round((c_from + c_to) / 2.0, 3),
-            }
-
-            for elem in elements:
-                w_sum = 0.0
-                l_sum = 0.0
-                for _, row in overlaps.iterrows():
-                    val = row[elem]
-                    if pd.isna(val):
-                        continue
-                    if elem in top_cuts:
-                        val = min(float(val), top_cuts[elem])
-
-                    # Intersecting length
-                    int_from = max(c_from, float(row["from"]))
-                    int_to = min(c_to, float(row["to"]))
-                    overlap_len = max(0.0, int_to - int_from)
-                    if overlap_len > 0:
-                        w_sum += float(val) * overlap_len
-                        l_sum += overlap_len
-
-                comp_row[elem] = (w_sum / l_sum) if l_sum > 0 else np.nan
-
-            composites.append(comp_row)
-
-    cols = ["borehole_id", "from", "to", "length", "mid"] + elements
-    return pd.DataFrame(composites, columns=cols)
+def grade_statistics(values, weights=None) -> dict:
+    """Summary statistics used to choose a top cut."""
+    v = np.asarray(values, float)
+    ok = np.isfinite(v)
+    v = v[ok]
+    if not len(v):
+        return {"n": 0}
+    w = np.ones(len(v)) if weights is None else np.asarray(weights, float)[ok]
+    mean = float(np.average(v, weights=w))
+    sd = float(np.sqrt(np.average((v - mean) ** 2, weights=w)))
+    p = np.percentile(v, [25, 50, 75, 90, 95, 97.5, 99])
+    return {"n": int(len(v)), "min": float(v.min()), "p25": p[0], "median": p[1], "mean": mean, "p75": p[2],
+            "p90": p[3], "p95": p[4], "p97_5": p[5], "p99": p[6], "max": float(v.max()), "std": sd,
+            "cv": sd / mean if mean else np.nan}

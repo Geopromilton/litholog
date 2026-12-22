@@ -246,7 +246,7 @@ def report_figure(per_hole, summary, per_unit, dist, legend, title="", target=No
     navy = "#1F3A5F"
     head = dict(fontsize=11, fontweight="bold", color=navy, loc="left")
     fig = plt.figure(figsize=(420 / 25.4, 297 / 25.4))
-    fig.text(0.04, 0.955, f"MODEL VALIDATION{' – ' + title if title else ''}", fontsize=16, fontweight="bold",
+    fig.text(0.04, 0.955, f"MODEL VALIDATION{' - ' + title if title else ''}", fontsize=16, fontweight="bold",
              color=navy)
     n = per_hole["borehole_id"].nunique()
     fig.text(0.04, 0.925, f"Leave-one-out cross-validation: each of {n} boreholes hidden in turn and predicted "
@@ -276,7 +276,7 @@ def report_figure(per_hole, summary, per_unit, dist, legend, title="", target=No
     ax.set_xticks(x, [lb.split(" (")[0].replace(" · ", "\n") for lb in labels], fontsize=7)
     ax.set_ylim(0, 110)
     ax.set_ylabel("Occurrences detected (%)", fontsize=8)
-    ax2.set_ylabel("Top depth error when found (m) – hatched bars", fontsize=8)
+    ax2.set_ylabel("Top depth error when found (m) - hatched bars", fontsize=8)
     ax.set_title(f"b) {legend.get(tgt).name}: detection and depth", **head)
     ax.tick_params(labelsize=8)
     ax2.tick_params(labelsize=8)
@@ -333,7 +333,7 @@ def report_figure(per_hole, summary, per_unit, dist, legend, title="", target=No
              "extrapolated and less reliable than these scores."]
     if volumes is not None and tgt in set(volumes["code"]):
         v = volumes.set_index("code").loc[tgt]
-        lines[8:8] = [f"{legend.get(tgt).name} volume: {v['min_mcm']:,.0f}–{v['max_mcm']:,.0f} MCM",
+        lines[8:8] = [f"{legend.get(tgt).name} volume: {v['min_mcm']:,.0f}-{v['max_mcm']:,.0f} MCM",
                       f"   across methods (spread {v['spread_pct']:.0f} %)", ""]
     ax.set_title("e) Summary", **head)
     ax.text(0, 0.97, "\n".join(lines), va="top", fontsize=9, color="#222222", linespacing=1.55)

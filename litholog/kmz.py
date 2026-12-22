@@ -29,15 +29,8 @@ def _hex_to_kml_color(hex_str: str, alpha: str = "ff") -> str:
     return f"{alpha}{b}{g}{r}"
 
 
-def _detect_utm_epsg(x: float, y: float) -> int | None:
-    """Guess UTM EPSG from typical coordinate ranges if in Northern hemisphere (or 327XX for South)."""
-    # If easting is in 100_000..900_000 and northing is in 0..10_000_000:
-    # A rough guess if user didn't specify CRS, or prompt for CRS.
-    return None
-
-
 def export_kmz(project: Project, path: Path | str, crs: str | None = None,
-               legend: Legend | None = None) -> Path:
+               legend: Legend | None = None, lift: float | None = None) -> Path:
     """Export project boreholes and lithology sticks to a Google Earth KMZ file.
 
     Parameters
@@ -48,7 +41,10 @@ def export_kmz(project: Project, path: Path | str, crs: str | None = None,
         Output file path (must end with .kmz).
     crs : str, optional
         Coordinate reference system of the borehole X/Y, e.g. "EPSG:32643".
-        If None, attempts to detect if coordinates are already WGS84 (lon/lat).
+        May be left out when the project has one, or when X/Y are already longitude/latitude.
+    lift : float, optional
+        Height (m) the lithology sticks are raised by. Google Earth hides everything below the
+        ground, so by default they stand on the surface: raised by the depth of the deepest hole.
     legend : Legend, optional
         Lithology legend for interval colors and names.
     """
@@ -58,20 +54,18 @@ def export_kmz(project: Project, path: Path | str, crs: str | None = None,
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Coordinate transformation
+    crs = crs or getattr(project, "crs", None)
+    located = project.boreholes.dropna(subset=["x", "y"])
+    if located.empty:
+        raise ValueError("No borehole has coordinates")
     transformer = None
     if crs:
         transformer = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
-    else:
-        # Check if coordinates look like degrees
-        xs = project.boreholes["x"].dropna()
-        ys = project.boreholes["y"].dropna()
-        if len(xs) and len(ys):
-            if xs.min() >= -180 and xs.max() <= 180 and ys.min() >= -90 and ys.max() <= 90:
-                transformer = None  # already lon/lat
-            else:
-                # Common fallback or user should provide CRS
-                pass
+    elif located["x"].abs().max() > 180 or located["y"].abs().max() > 90:
+        raise ValueError("The boreholes are in metres: give their coordinate system (an EPSG code such as "
+                         "EPSG:32643 for WGS 84 / UTM zone 43N) to place them on Google Earth")
+    if lift is None:
+        lift = max((bh.depth for bh in project), default=0.0)
 
     kml_parts = [
         '<?xml version="1.0" encoding="UTF-8"?>\n',
@@ -138,7 +132,7 @@ def export_kmz(project: Project, path: Path | str, crs: str | None = None,
 
         wl = bh.water_levels.dropna(subset=["depth"])
         if len(wl):
-            dtw = wl.iloc[-1]["depth"]
+            dtw = bh.latest_water_level
             wl_elev = elev - dtw if bh.has_elevation else 0.0
             rows_html.append(f"<tr><td><b>Depth to Water:</b></td><td>{dtw:.2f} m bgl</td></tr>")
             rows_html.append(f"<tr><td><b>Water Elevation:</b></td><td>{wl_elev:.2f} m amsl</td></tr>")
@@ -187,24 +181,20 @@ def export_kmz(project: Project, path: Path | str, crs: str | None = None,
     kml_parts.append('  </Folder>\n')
 
     # Folder 2: 3D Lithology Sticks
-    kml_parts.append('  <Folder>\n    <name>3D Lithology Sticks</name>\n')
+    kml_parts.append('  <Folder>\n    <name>3D Lithology Sticks</name>\n'
+                     f'    <description>Raised {lift:.0f} m so that the logs show above the ground.</description>\n')
 
     for bh in project:
         if pd.isna(bh.x) or pd.isna(bh.y):
             continue
-        lon, lat = bh.x, bh.y
-        if transformer:
-            lon, lat = transformer.transform(bh.x, bh.y)
-        elev = bh.elevation if bh.has_elevation else 0.0
-
         for _, r in bh.lithology.iterrows():
             f, t, c = r.get("from"), r.get("to"), str(r.get("code", "")).strip().upper()
             if pd.isna(f) or pd.isna(t) or t <= f:
                 continue
-            z_top = elev - f
-            z_bot = elev - t
-            lt = legend.get(c)
-
+            line = []
+            for px, py, pz in bh.path([f, t]):
+                plon, plat = transformer.transform(px, py) if transformer else (px, py)
+                line.append(f'          {plon:.7f},{plat:.7f},{pz + lift:.2f}\n')
             kml_parts.append(
                 f'    <Placemark>\n'
                 f'      <name>{html.escape(bh.id)}: {c} ({f:.1f}-{t:.1f}m)</name>\n'
@@ -214,8 +204,7 @@ def export_kmz(project: Project, path: Path | str, crs: str | None = None,
                 f'        <tessellate>1</tessellate>\n'
                 f'        <altitudeMode>absolute</altitudeMode>\n'
                 f'        <coordinates>\n'
-                f'          {lon:.7f},{lat:.7f},{z_top:.2f}\n'
-                f'          {lon:.7f},{lat:.7f},{z_bot:.2f}\n'
+                f"{''.join(line)}"
                 f'        </coordinates>\n'
                 f'      </LineString>\n'
                 f'    </Placemark>\n'

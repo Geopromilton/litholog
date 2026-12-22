@@ -126,6 +126,7 @@ class Project:
     fractures: pd.DataFrame = field(default_factory=lambda: empty_table("fractures"))
     legend: Legend = field(default_factory=Legend)
     name: str = "LithoLog project"
+    crs: str = ""  # coordinate system of X and Y, e.g. "EPSG:32643"
     notes: list = field(default_factory=list)  # what the reader assumed or converted, for the data check
 
     @property
@@ -218,9 +219,20 @@ class Project:
         self.legend = load_legend(path, self.legend)
 
     def export_pdf_logs(self, out_path):
-        from .striplog import save_striplog
+        """All the strip logs in one PDF, borehole after borehole."""
+        import matplotlib.pyplot as plt
+        from matplotlib.backends.backend_pdf import PdfPages
 
-        return save_striplog(self, out_path)
+        from .striplog import striplog_pages
+
+        out = Path(out_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with PdfPages(out) as pdf:
+            for bh in (self.borehole(i) for i in self.ids):
+                for fig in striplog_pages(bh, self.legend):
+                    pdf.savefig(fig)
+                    plt.close(fig)
+        return out
 
 
 def _present(v) -> bool:

@@ -1,22 +1,23 @@
-"""Log ASCII Standard (LAS 2.0 / 3.0) parser for wireline geophysical logs.
+"""LAS (Log ASCII Standard) 2.0 / 3.0 reader for wireline logs.
 
-Reads LAS files (CWLS standard) containing downhole geophysical curves
-(Gamma Ray, Resistivity, Caliper, Density, Sonic, SP) and converts them
-into LithoLog downhole tables.
+Reads the curves (gamma, resistivity, SP, density ...) and converts them into LithoLog's
+downhole table. Depths in feet are converted to metres.
 """
 
 from __future__ import annotations
 
-import io
 import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+FEET = 0.3048
+DEPTH_NAMES = ("DEPT", "DEPTH", "MD", "TDEP", "BDEP")
+
 
 class LasFile:
-    """Parsed Log ASCII Standard (LAS) file."""
+    """Parsed LAS file. ``data`` holds one column per curve, as in the file."""
 
     def __init__(self, well_info: dict, curves: list[dict], data: pd.DataFrame):
         self.well = well_info
@@ -25,93 +26,110 @@ class LasFile:
 
     @property
     def well_name(self) -> str:
-        return self.well.get("WELL", self.well.get("UWI", "Unknown"))
+        for k in ("WELL", "UWI", "API"):
+            if self.well.get(k):
+                return self.well[k]
+        return "Unknown"
+
+    @property
+    def depth_curve(self) -> dict:
+        return next((c for c in self.curves if c["name"].upper() in DEPTH_NAMES), self.curves[0])
+
+    @property
+    def curve_names(self) -> list[str]:
+        """Curves other than depth."""
+        d = self.depth_curve["name"]
+        return [c["name"] for c in self.curves if c["name"] != d]
+
+    @property
+    def depth_in_feet(self) -> bool:
+        return self.depth_curve.get("unit", "").strip().upper() in ("F", "FT", "FEET", "FOOT")
+
+    @property
+    def depths(self) -> pd.Series:
+        """Depths in metres."""
+        d = self.data[self.depth_curve["name"]]
+        return d * FEET if self.depth_in_feet else d
 
     def to_downhole_table(self, borehole_id: str | None = None) -> pd.DataFrame:
-        """Convert LAS curve channels into LithoLog downhole long-format table.
-
-        Output columns: borehole_id, depth, parameter, value, unit.
-        """
+        """Long table: borehole_id, depth (m), parameter, value, unit."""
         bid = borehole_id or self.well_name
-        depth_col = next((c["name"] for c in self.curves if c["name"].upper() in ("DEPT", "DEPTH", "MD")), self.data.columns[0])
+        depth = self.depths
         rows = []
-        depths = self.data[depth_col]
         for c in self.curves:
-            cname = c["name"]
-            if cname == depth_col:
+            if c["name"] == self.depth_curve["name"]:
                 continue
-            unit = c.get("unit", "")
-            vals = self.data[cname]
-            valid = vals.notna() & np.isfinite(vals)
-            sub_df = pd.DataFrame({
-                "borehole_id": bid,
-                "depth": depths[valid],
-                "parameter": cname,
-                "value": vals[valid],
-                "unit": unit,
-            })
-            rows.append(sub_df)
+            v = self.data[c["name"]]
+            ok = v.notna() & np.isfinite(v) & depth.notna()
+            rows.append(pd.DataFrame({"borehole_id": bid, "depth": depth[ok].round(4), "parameter": c["name"],
+                                      "value": v[ok], "unit": c.get("unit", "")}))
         if not rows:
             return pd.DataFrame(columns=["borehole_id", "depth", "parameter", "value", "unit"])
         return pd.concat(rows, ignore_index=True)
 
 
+def _header_line(s: str):
+    """MNEM.UNIT  value : description -> (mnemonic, unit, value, description)."""
+    m = re.match(r"^([^.]*?)\s*\.(\S*)(.*)$", s)
+    if not m:
+        return None
+    body = m.group(3)
+    value, _, desc = body.rpartition(":") if ":" in body else (body, "", "")
+    return m.group(1).strip(), m.group(2).strip(), value.strip(), desc.strip()
+
+
 def read_las(path: Path | str) -> LasFile:
-    """Read a LAS 2.0 / 3.0 wireline log file."""
+    """Read a LAS file."""
     p = Path(path)
     text = p.read_text(encoding="utf-8", errors="replace")
-
-    well_info: dict[str, str] = {}
+    well: dict[str, str] = {}
     curves: list[dict] = []
-    current_section = ""
-    data_lines = []
-
+    section, data_lines, delimiter = "", [], None
     for line in text.splitlines():
         s = line.strip()
         if not s or s.startswith("#"):
             continue
         if s.startswith("~"):
-            current_section = s[1].upper()
+            name = s[1:].upper()
+            # LAS 3.0 names its sections in full (~Log_Definition, ~Log_Data)
+            section = ("A" if name.startswith(("A", "LOG_DATA", "ASCII")) else
+                       "C" if name.startswith(("C", "LOG_DEFINITION")) else name[:1])
             continue
-
-        if current_section == "V":
-            # Version section
-            pass
-        elif current_section == "W":
-            # Well section: MNEM.UNIT VALUE: DESCRIPTION
-            m = re.match(r"^([^.]+)\.([^ ]*)\s+([^:]*):(.*)$", s)
-            if m:
-                mnem = m.group(1).strip().upper()
-                val = m.group(3).strip()
-                well_info[mnem] = val
-        elif current_section == "C":
-            # Curve section: MNEM.UNIT DESCRIPTION
-            m = re.match(r"^([^.]+)\.([^ ]*)\s+(.*)$", s)
-            if m:
-                mnem = m.group(1).strip()
-                unit = m.group(2).strip()
-                desc = m.group(3).strip()
-                curves.append({"name": mnem, "unit": unit, "desc": desc})
-        elif current_section == "A":
-            # ASCII log data section
+        if section == "A":
             data_lines.append(s)
-
+            continue
+        h = _header_line(s)
+        if not h:
+            continue
+        mnem, unit, value, desc = h
+        if section == "V" and mnem.upper() == "DLM":
+            delimiter = {"COMMA": ",", "TAB": "\t"}.get(value.upper())
+        elif section == "W":
+            # Some LAS 1.2 files put the value after the colon
+            well[mnem.upper()] = value or desc
+        elif section == "C" and mnem:
+            taken = {c["name"] for c in curves}
+            name, n = mnem, 2
+            while name in taken:
+                name, n = f"{mnem}_{n}", n + 1
+            curves.append({"name": name, "unit": unit, "desc": desc})
     if not curves:
-        raise ValueError(f"{p.name}: No ~C (Curve) section found in LAS file")
+        raise ValueError(f"{p.name}: no ~C (curve) section found in the LAS file")
 
-    col_names = [c["name"] for c in curves]
-    null_val = float(well_info.get("NULL", -999.25))
-
-    # Read data matrix
-    raw_data = " ".join(data_lines)
-    arr = np.fromstring(raw_data, sep=" ")
-    n_cols = len(col_names)
-    if len(arr) % n_cols != 0:
-        # Wrap may be enabled, reshape dynamically
-        arr = arr[: (len(arr) // n_cols) * n_cols]
-    matrix = arr.reshape(-1, n_cols)
-    df = pd.DataFrame(matrix, columns=col_names)
-
-    # Mask null values
-    df = df.replace(null_val, np.nan)
-    return LasFile(well_info, curves, df)
+    try:
+        null = float(well.get("NULL", -999.25))
+    except ValueError:
+        null = -999.25
+    sep = delimiter or ("," if data_lines and "," in data_lines[0] else None)
+    values = []
+    for s in data_lines:
+        for tok in s.split(sep) if sep else s.split():
+            try:
+                values.append(float(tok))
+            except ValueError:
+                values.append(np.nan)
+    n = len(curves)
+    arr = np.array(values[: len(values) // n * n], float).reshape(-1, n)
+    df = pd.DataFrame(arr, columns=[c["name"] for c in curves])
+    df = df.mask(np.isclose(df, null))
+    return LasFile(well, curves, df)

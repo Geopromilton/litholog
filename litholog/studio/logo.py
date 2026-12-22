@@ -1,5 +1,5 @@
 """The LithoLog mark: an isometric block of strata (with a water-bearing layer)
-pierced by an amber borehole — a 3D lithology model in one glyph."""
+pierced by an amber borehole - a 3D lithology model in one glyph."""
 from __future__ import annotations
 
 import pathlib

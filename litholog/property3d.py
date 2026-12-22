@@ -43,7 +43,7 @@ class PropertyModel:
         return float(sel.sum()) * self.model.voxel_volume
 
 
-def parameters(project=None) -> list[str]:
+def parameters(project) -> list[str]:
     d = project.downhole.dropna(subset=['depth', 'value'])
     return list(dict.fromkeys(d['parameter'].astype(str)))
 
@@ -71,9 +71,10 @@ def build_property(
         bh = project.borehole(bid)
         if pd.isna(bh.x) or pd.isna(bh.y):
             continue
+        pts = bh.path(g['depth'].to_numpy(float))
         top = bh.elevation if bh.has_elevation else 0
-        for dep, val in zip(g['depth'], g['value']):
-            rows.append((bh.x, bh.y, top - dep, dep, val))
+        for (px, py, pz), val in zip(pts, g['value']):
+            rows.append((px, py, pz, top - pz, val))
 
     s = pd.DataFrame(rows, columns=['x', 'y', 'z', 'depth', 'value'])
     if len(s['x'].unique()) < 2:
@@ -185,7 +186,7 @@ def property_slices(
         cb.set_label(f"{pm.parameter}" + (f" ({pm.unit})" if pm.unit else ""), fontsize=9)
 
     fig.suptitle(
-        f"{pm.parameter}: horizontal slices through the 3D model" + (f" — {title}" if title else ""),
+        f"{pm.parameter}: horizontal slices through the 3D model" + (f" - {title}" if title else ""),
         fontsize=11,
         fontweight='bold',
         color='#1F3A5F',
@@ -239,7 +240,7 @@ def property_html(
         )
     )
     fig.update_layout(
-        title=f"{pm.parameter} — 3D {pm.parameter} model (VE ×{ve:g})" if not title else title,
+        title=f"{pm.parameter} - 3D {pm.parameter} model (VE ×{ve:g})" if not title else title,
         scene=dict(
             aspectmode='manual',
             aspectratio=dict(x=1, y=yr / xr, z=zr * ve / xr),

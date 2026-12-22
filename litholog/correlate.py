@@ -44,10 +44,17 @@ def units(bh, datum: str = "elevation") -> list[Unit]:
     """
     base = bh.elevation if (datum == "elevation" and bh.has_elevation) else 0.0
     out: list[Unit] = []
+    deviated = getattr(bh, "is_deviated", False)
+    if deviated:  # drilled length to true vertical depth
+        collar = float(bh.path([0.0])[0, 2])
     for _, r in bh.lithology.iterrows():
         f, t = r["from"], r["to"]
         if pd.isna(f) or pd.isna(t) or t <= f:
             continue
+        if deviated:
+            f, t = collar - bh.path([f, t])[:, 2]
+            if t <= f:
+                continue
         top, bot = base - f, base - t
         if out and out[-1].code == r["code"] and abs(out[-1].bot - top) < 1e-6:
             out[-1].bot = bot

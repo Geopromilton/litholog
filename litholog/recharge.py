@@ -9,8 +9,8 @@ WTF, for one season between a pre- and a post-season water-level reading:
     rain recharge    Rr = R − recharge from other sources (canals, tanks, irrigation return flow …)
     as a share of rainfall:  Rr / (rainfall × area)
 
-Everything the method needs that is not in the borehole and water-level data — rainfall, draft,
-other sources and the specific yield of each unit — is an input the user supplies.
+Everything the method needs that is not in the borehole and water-level data - rainfall, draft,
+other sources and the specific yield of each unit - is an input the user supplies.
 """
 from __future__ import annotations
 from dataclasses import dataclass

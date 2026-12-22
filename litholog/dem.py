@@ -248,6 +248,12 @@ def sample(dem=None, xs=None, ys=None, crs=None):
     return out
 
 
+def covers(dem, xs, ys, crs=None) -> float:
+    """Share of the points that lie on the DEM."""
+    z = sample(dem, xs, ys, crs)
+    return float(np.isfinite(z).mean()) if len(z) else 0.0
+
+
 def _utm_of(dem):
     from litholog.aquifer import utm_epsg
 
@@ -256,15 +262,14 @@ def _utm_of(dem):
     return f"EPSG:{utm_epsg(lon, lat)}"
 
 
-def sample_on_grid(dem, model, crs=None):
-    X, Y = np.meshgrid(model.x, model.y)
+def sample_on_grid(dem, gx, gy=None, crs=None):
+    """DEM elevations (ny, nx) at grid nodes. Give the x and y axes, or a model that has ``x`` and ``y``."""
+    if gy is None:
+        gx, gy = gx.x, gx.y
+    X, Y = np.meshgrid(gx, gy)
     crs = crs or MODEL_CRS["crs"]
-    if dem.crs is not None and crs is None and dem.crs.is_geographic:
-        from litholog.aquifer import utm_epsg
-
-        lon = dem.x0 + (dem.z.shape[1] * dem.dx) / 2
-        lat = dem.y0 - (dem.z.shape[0] * dem.dy) / 2
-        crs = f"EPSG:{utm_epsg(lon, lat)}"
+    if crs is None and dem.crs is not None and dem.crs.is_geographic and max(np.abs(X).max(), np.abs(Y).max()) > 360:
+        crs = _utm_of(dem)  # metric boreholes on a latitude/longitude DEM
     return sample(dem, X.ravel(), Y.ravel(), crs).reshape(X.shape)
 
 

@@ -1,187 +1,136 @@
-"""GEOVIA Surpac string (.str) and triangulation wireframe (.dtm) format handler.
+"""Surpac string (.str) and triangulation (.dtm) files.
 
-Reads and writes Surpac ASCII string files (.str) and DTM surface wireframes (.dtm).
-Surpac coordinates are ordered Y (Northing), X (Easting), Z (Elevation).
+String file: a header record, an axis record, then one point per line as
+``string number, Y (northing), X (easting), Z, D1, D2 ...``. A record with string number 0 ends a
+segment, and one with ``END`` in its description ends the file.
+
+Triangulation file: the first record names the string file that holds its points. Triangles refer
+to points by their record number in that string file, counted from 1 with the null records included.
 """
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
-import pandas as pd
+
+_NULL = "0, 0.000, 0.000, 0.000,\n"
+_END = "0, 0.000, 0.000, 0.000, END\n"
 
 
 class SurpacString:
-    """Represents a set of polyline strings in a Surpac .str file."""
+    """One string segment: a number, its (x, y, z) points and a description."""
 
     def __init__(self, string_id: int, points: list[tuple[float, float, float]], desc: str = ""):
         self.string_id = string_id
-        self.points = points  # (X, Y, Z) list
+        self.points = points
         self.desc = desc
 
 
-def read_surpac_str(path: Path | str) -> list[SurpacString]:
-    """Read an ASCII Surpac string file (.str).
+def _ascii(text) -> str:
+    return str(text).replace(",", " ").encode("ascii", "replace").decode("ascii").strip()
 
-    Note: Surpac records store Y (Northing) before X (Easting).
-    This reader converts them to standard (X, Y, Z).
-    """
-    p = Path(path)
-    text = p.read_text(encoding="utf-8", errors="replace")
-    strings_map: dict[int, list[tuple[float, float, float]]] = {}
 
-    for line in text.splitlines():
-        s = line.strip()
-        if not s or s.startswith("#") or s.startswith("surpac") or s.startswith("SURPAC"):
-            continue
-        parts = [p.strip() for p in s.split(",")]
+def _header(name: str, purpose: str) -> str:
+    return f"{_ascii(name)}, {date.today():%d-%b-%y}, {_ascii(purpose)},\n"
+
+
+def _records(path: Path):
+    """(string number, y, x, z, description) of every record after the header, null records included."""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    out = []
+    for n, line in enumerate(lines[1:]):
+        parts = [p.strip() for p in line.split(",")]
         if len(parts) < 4:
             continue
         try:
-            str_id = int(parts[0])
-            if str_id == 0:
-                continue
-            y = float(parts[1])  # Surpac: Northing (Y)
-            x = float(parts[2])  # Surpac: Easting (X)
-            z = float(parts[3])  # Elevation (Z)
-            strings_map.setdefault(str_id, []).append((x, y, z))
+            rec = (int(float(parts[0])), float(parts[1]), float(parts[2]), float(parts[3]),
+                   parts[4] if len(parts) > 4 else "")
         except ValueError:
             continue
+        if n == 0 and rec[0] == 0:
+            continue  # axis record
+        if rec[0] == 0 and rec[4].upper() == "END":
+            break
+        out.append(rec)
+    return out
 
-    return [SurpacString(sid, pts) for sid, pts in sorted(strings_map.items())]
+
+def read_surpac_str(path: Path | str) -> list[SurpacString]:
+    """Read a string file; each segment becomes one SurpacString, in file order."""
+    out: list[SurpacString] = []
+    current = None
+    for sid, y, x, z, desc in _records(Path(path)):
+        if sid == 0:
+            current = None
+            continue
+        if current is None or current.string_id != sid:
+            current = SurpacString(sid, [], desc)
+            out.append(current)
+        current.points.append((x, y, z))
+    return out
 
 
 def write_surpac_str(path: Path | str, strings: list[SurpacString], title: str = "LithoLog Export") -> Path:
-    """Write polyline strings to an ASCII Surpac string file (.str).
-
-    Outputs coordinates in Surpac standard order: String, Y (Northing), X (Easting), Z (Elevation).
-    """
+    """Write strings; the coordinate order in the file is Y, X, Z."""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    lines = [
-        f"SURPAC STRING FILE, {title}, exported by LithoLog\n",
-        "0,     0.000,     0.000,     0.000, , , , \n",
-    ]
-
+    lines = [_header(p.stem, title), "0, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000\n"]
     for s in strings:
+        if not 1 <= int(s.string_id) <= 32000:
+            raise ValueError(f"Surpac string numbers run from 1 to 32000 (got {s.string_id})")
         for pt in s.points:
-            x, y = pt[0], pt[1]
             z = pt[2] if len(pt) > 2 else 0.0
-            lines.append(f"{s.string_id:4d}, {y:12.3f}, {x:12.3f}, {z:10.3f}, {s.desc}\n")
-        # End of segment marker in Surpac string format
-        lines.append(f"   0, {y:12.3f}, {x:12.3f}, {z:10.3f}\n")
-
-    lines.append("   0,     0.000,     0.000,     0.000\n")
+            lines.append(f"{s.string_id}, {pt[1]:.3f}, {pt[0]:.3f}, {z:.3f}, {_ascii(s.desc)}\n")
+        if s.points:
+            lines.append(_NULL)
+    lines.append(_END)
     p.write_text("".join(lines), encoding="ascii")
     return p
 
 
-def write_surpac_dtm(
-    str_or_dtm_path: Path | str,
-    dtm_path_or_verts: Path | str | np.ndarray,
-    vertices_or_faces: np.ndarray,
-    faces: Optional[np.ndarray] = None,
-    string_id: int = 1,
-) -> tuple[Path, Path]:
-    """Write 3D surface mesh to matching Surpac .str and .dtm files."""
+def write_surpac_dtm(str_or_dtm_path: Path | str, dtm_path_or_verts, vertices_or_faces,
+                     faces: Optional[np.ndarray] = None, string_id: int = 1) -> tuple[Path, Path]:
+    """Write a triangle mesh as a matching pair of .str and .dtm files.
+
+    Call as ``(str_path, dtm_path, vertices, faces)`` or ``(dtm_path, vertices, faces)``."""
     if faces is None:
         p_dtm = Path(str_or_dtm_path)
         p_str = p_dtm.with_suffix(".str")
-        vertices = np.asarray(dtm_path_or_verts)
-        faces = np.asarray(vertices_or_faces)
+        vertices, faces = np.asarray(dtm_path_or_verts, float), np.asarray(vertices_or_faces, int)
     else:
-        p_str = Path(str_or_dtm_path)
-        p_dtm = Path(dtm_path_or_verts)
-        vertices = np.asarray(vertices_or_faces)
-        faces = np.asarray(faces)
-
-    p_str.parent.mkdir(parents=True, exist_ok=True)
+        p_str, p_dtm = Path(str_or_dtm_path), Path(dtm_path_or_verts)
+        vertices, faces = np.asarray(vertices_or_faces, float), np.asarray(faces, int)
+    write_surpac_str(p_str, [SurpacString(string_id, [tuple(v) for v in vertices])], "Triangulation points")
     p_dtm.parent.mkdir(parents=True, exist_ok=True)
-
-    # 1. Write String file (.str) with 1-based vertex IDs
-    str_lines = [
-        "SURPAC STRING FILE, DTM Vertices exported by LithoLog\n",
-        "0,     0.000,     0.000,     0.000, , , , \n",
-    ]
-    for idx, (x, y, z) in enumerate(vertices, 1):
-        str_lines.append(f"{string_id:4d}, {y:12.3f}, {x:12.3f}, {z:10.3f}\n")
-    str_lines.append("   0,     0.000,     0.000,     0.000\n")
-    p_str.write_text("".join(str_lines), encoding="ascii")
-
-    # 2. Write DTM triangulation file (.dtm)
-    # Surpac DTM line format: Triangle_ID, Pt1, Pt2, Pt3, String_ID
-    dtm_lines = [
-        "SURPAC DTM FILE, Surface Triangulation exported by LithoLog\n",
-        f"0, {len(vertices)}, {len(faces)}, 0\n",
-    ]
-    for t_id, (p1, p2, p3) in enumerate(faces, 1):
-        # 1-based point index in Surpac
-        dtm_lines.append(f"{t_id:6d}, {p1 + 1:6d}, {p2 + 1:6d}, {p3 + 1:6d}, {string_id:4d}\n")
-    dtm_lines.append("0, 0, 0, 0, 0\n")
-    p_dtm.write_text("".join(dtm_lines), encoding="ascii")
-
+    with open(p_dtm, "w", encoding="ascii") as f:
+        f.write(f"{_ascii(p_str.name)},\n")
+        f.write("OBJECT, 1,\nTRISOLATION, 1, neighbours=no\n")
+        for n, (a, b, c) in enumerate(faces, 1):
+            # Neighbours are 0: the package rebuilds them when the object is validated.
+            f.write(f"{n}, {a + 1}, {b + 1}, {c + 1}, 0, 0, 0,\n")
+        f.write("END\n")
     return p_str, p_dtm
 
 
-def read_surpac_dtm(
-    str_path: Path | str,
-    dtm_path: Path | str,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Read a Surpac DTM surface from matching .str (vertices) and .dtm (triangles) files.
-
-    Parameters
-    ----------
-    str_path : Path or str
-        Path to the .str file containing vertex points.
-    dtm_path : Path or str
-        Path to the .dtm file containing triangle indices.
-
-    Returns
-    -------
-    tuple[np.ndarray, np.ndarray]
-        (vertices, faces) where vertices is (N, 3) float array and faces is (M, 3) int array.
-    """
-    p_str = Path(str_path)
-    p_dtm = Path(dtm_path)
-
-    vertices: list[list[float]] = []
-    if p_str.exists():
-        for line in p_str.read_text(encoding="ascii", errors="replace").splitlines():
-            s = line.strip()
-            if not s or s.startswith("#") or s.startswith("surpac") or s.startswith("SURPAC"):
-                continue
-            parts = [p.strip() for p in s.split(",")]
-            if len(parts) >= 4:
-                try:
-                    str_id = int(parts[0])
-                    if str_id != 0:
-                        y = float(parts[1])
-                        x = float(parts[2])
-                        z = float(parts[3])
-                        vertices.append([x, y, z])
-                except (ValueError, IndexError):
-                    continue
-
-    faces: list[list[int]] = []
-    if p_dtm.exists():
-        for line in p_dtm.read_text(encoding="ascii", errors="replace").splitlines():
-            s = line.strip()
-            if not s or s.startswith("#") or s.startswith("surpac") or s.startswith("SURPAC"):
-                continue
-            parts = [p.strip() for p in s.split(",")]
-            if len(parts) >= 4:
-                try:
-                    t_id = int(parts[0])
-                    if t_id != 0:
-                        p1 = int(parts[1]) - 1
-                        p2 = int(parts[2]) - 1
-                        p3 = int(parts[3]) - 1
-                        faces.append([p1, p2, p3])
-                except (ValueError, IndexError):
-                    continue
-
-    v_arr = np.array(vertices, dtype=float) if vertices else np.empty((0, 3), dtype=float)
-    f_arr = np.array(faces, dtype=int) if faces else np.empty((0, 3), dtype=int)
-    return v_arr, f_arr
+def read_surpac_dtm(str_path: Path | str, dtm_path: Path | str) -> tuple[np.ndarray, np.ndarray]:
+    """(vertices, faces) of a .str / .dtm pair."""
+    recs = _records(Path(str_path))
+    number = np.zeros(len(recs) + 1, int) - 1  # record number -> vertex index
+    verts = []
+    for n, (sid, y, x, z, _) in enumerate(recs, 1):
+        if sid != 0:
+            number[n] = len(verts)
+            verts.append((x, y, z))
+    faces = []
+    for line in Path(dtm_path).read_text(encoding="utf-8", errors="replace").splitlines()[1:]:
+        parts = [p.strip() for p in line.split(",")]
+        try:
+            tri = [int(p) for p in parts[:4]]
+        except ValueError:
+            continue
+        if len(tri) == 4 and tri[0] != 0 and max(tri[1:]) < len(number):
+            faces.append([number[i] for i in tri[1:]])
+    return np.array(verts, float).reshape(-1, 3), np.array(faces, int).reshape(-1, 3)

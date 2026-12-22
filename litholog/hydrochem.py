@@ -84,12 +84,17 @@ def sample_label(row, n: int = 1) -> str:
 def charge_balance_error(df: pd.DataFrame) -> np.ndarray:
     """Charge balance error, %: (cations - anions) / (cations + anions) x 100, in meq/L.
 
-    Within 5 % is the usual limit for an acceptable analysis. NaN when a major ion is missing."""
+    Within 5 % is the usual limit for an acceptable analysis. An ion with no column at all counts
+    as absent from the water; a sample with a *blank* major ion gives NaN."""
     q = _parts(df)
+    blank = pd.Series(False, index=df.index)
+    for i in MAJOR:
+        if i in df and pd.to_numeric(df[i], errors="coerce").notna().any():
+            blank |= pd.to_numeric(df[i], errors="coerce").isna()
     total = q["cations"] + q["anions"]
     with np.errstate(invalid="ignore", divide="ignore"):
         cbe = np.where(total > 0, (q["cations"] - q["anions"]) / total * 100.0, np.nan)
-    return np.where(q["ok"], cbe, np.nan)
+    return np.where(~blank & (q["cations"] > 0) & (q["anions"] > 0), cbe, np.nan)
 
 
 def water_type(row: pd.Series) -> str:

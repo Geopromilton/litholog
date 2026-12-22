@@ -358,7 +358,7 @@ def _desc_track(pg, ax, bh, legend, top, bottom, s: Style, width_mm, y_body, bod
             continue
         lt = legend.get(r["code"])
         desc = r["description"] if isinstance(r["description"], str) and r["description"].strip() else lt.name
-        head = f"{f:g}–{t:g} m"
+        head = f"{f:g}-{t:g} m"
         lines = textwrap.wrap(f"{head}  {desc}", chars)[:4]
         mid = to_mm((max(f, top) + min(t, bottom)) / 2)
         mm.plot([0, 1.2], [to_mm(max(f, top))] * 2, color=INK, lw=0.4)

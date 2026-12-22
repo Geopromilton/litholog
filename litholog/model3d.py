@@ -103,9 +103,32 @@ class BlockModel:
         return None if v < 0 else self.codes[v]
 
 
+def _hang_unlevelled(holes, dem=None):
+    """Hang holes that have no ground elevation from the DEM or the neighbouring collars.
+
+    Left at 0 m they would pull the ground surface down to sea level around them."""
+    known = [(b.x, b.y, b.elevation) for b, _ in holes if b.has_elevation]
+    if len(known) == len(holes) or (not known and dem is None):
+        return
+    for b, us in holes:
+        if b.has_elevation:
+            continue
+        z = np.nan
+        if dem is not None:
+            from .dem import sample
+
+            z = float(np.atleast_1d(sample(dem, [b.x], [b.y]))[0])
+        if not np.isfinite(z) and known:
+            k = np.array(known, float)
+            z = float(interpolate(k[:, 0], k[:, 1], k[:, 2], np.array([b.x]), np.array([b.y]), "idw")[0, 0])
+        if np.isfinite(z):
+            for u in us:
+                u.top, u.bot = u.top + z, u.bot + z
+
+
 def build_model(project: Project, cell: float | None = None, dz: float | None = None,
                 power: float = 2.0, target: int = 70, datum: str = "depth",
-                max_voxels: int = 3_000_000, boundary=None, water: bool = True) -> BlockModel:
+                max_voxels: int = 3_000_000, boundary=None, water: bool = True, dem=None) -> BlockModel:
     """Indicator-IDW lithology model.
 
     ``datum="depth"`` (default) compares holes at the same depth below ground, so
@@ -129,6 +152,7 @@ def build_model(project: Project, cell: float | None = None, dz: float | None = 
             holes.append((bh, us))
     if len(holes) < 2:
         raise ValueError("A block model needs at least two boreholes with coordinates and lithology")
+    _hang_unlevelled(holes, dem)
     hx = np.array([b.x for b, _ in holes], float)
     hy = np.array([b.y for b, _ in holes], float)
     tops = np.array([us[0].top for _, us in holes])
@@ -153,6 +177,11 @@ def build_model(project: Project, cell: float | None = None, dz: float | None = 
     cidx = {c: k for k, c in enumerate(codes)}
     _dbg("Interpolating ground surface...")
     ground = interpolate(hx, hy, tops, gx, gy, "linear")
+    if dem is not None:
+        from .dem import sample_on_grid
+
+        g = sample_on_grid(dem, gx, gy)
+        ground = np.where(np.isfinite(g), g, ground)
     _dbg("Interpolating base surface...")
     base = interpolate(hx, hy, bots, gx, gy, "linear")
     cov = None
@@ -171,9 +200,9 @@ def build_model(project: Project, cell: float | None = None, dz: float | None = 
         wl_holes = []
         for bh, _ in holes:
             if bh.has_elevation:
-                wl = bh.water_levels.dropna(subset=["depth"])
-                if len(wl):
-                    wl_holes.append((bh.x, bh.y, bh.elevation - wl.iloc[-1]["depth"]))
+                dtw = bh.latest_water_level
+                if pd.notna(dtw):
+                    wl_holes.append((bh.x, bh.y, bh.elevation - dtw))
         if len(wl_holes) >= 3:
             wlx = np.array([p[0] for p in wl_holes])
             wly = np.array([p[1] for p in wl_holes])
@@ -335,7 +364,7 @@ def model_view(model: BlockModel, legend: Legend, path, only=None, cutaway: bool
     for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
         axis.pane.set_facecolor((0.97, 0.97, 0.97, 1))
 
-    head = "LITHOLOGY BLOCK MODEL" if not only else "BLOCK MODEL – " + ", ".join(
+    head = "LITHOLOGY BLOCK MODEL" if not only else "BLOCK MODEL - " + ", ".join(
         legend.get(c).name for c in only)
     fig.text(0.02, 0.965, head, fontsize=12, fontweight="bold", color=ACCENT, va="center")
     if title:
@@ -433,7 +462,7 @@ def slices_figure(model: BlockModel, legend: Legend, path, levels=None, title: s
                for c in model.codes]
     fig.legend(handles, [legend.get(c).name for c in model.codes], loc="lower center",
                ncol=min(6, len(model.codes)), fontsize=7, frameon=False)
-    fig.suptitle(f"Horizontal slices through the lithology model{(' – ' + title) if title else ''}",
+    fig.suptitle(f"Horizontal slices through the lithology model{(' - ' + title) if title else ''}",
                  fontsize=11, fontweight="bold", color=ACCENT)
     fig.subplots_adjust(left=0.05, right=0.98, top=0.92, bottom=0.1, wspace=0.25, hspace=0.3)
     path = Path(path)

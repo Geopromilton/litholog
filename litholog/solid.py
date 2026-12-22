@@ -248,7 +248,7 @@ def export_solids(model: BlockModel, legend: Legend, out, views=None, cutaway: s
     try:
         for name in views:
             use = solids if name.startswith("oblique") else full
-            f, _ = solid_figure(model, use, legend, ve, f"{title} – {VIEWS[name]['title']}"
+            f, _ = solid_figure(model, use, legend, ve, f"{title} - {VIEWS[name]['title']}"
                                 if title else VIEWS[name]["title"], sy=sy,
                                 labels=len(model.holes or []) <= 25 and name.startswith("oblique"),
                                 cutaway=cutaway if (use is solids and not only) else None)
@@ -281,7 +281,7 @@ def _view_sheet(pngs, path, title):
         ax.set_axis_off()
     for ax in axes[n:]:
         ax.set_axis_off()
-    fig.suptitle(f"3D lithology model – standard views{(' – ' + title) if title else ''}",
+    fig.suptitle(f"3D lithology model - standard views{(' - ' + title) if title else ''}",
                  fontsize=12, fontweight="bold", color="#1F3A5F")
     fig.subplots_adjust(left=0.01, right=0.99, top=0.93, bottom=0.01, wspace=0.02, hspace=0.08)
     fig.savefig(path, dpi=200)

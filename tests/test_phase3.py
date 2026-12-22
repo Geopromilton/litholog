@@ -112,5 +112,12 @@ def test_surpac_str_and_dtm_io(tmp_path):
     assert dtm_str.exists()
     assert dtm_file.exists()
     dtm_text = dtm_file.read_text(encoding="ascii")
-    assert "SURPAC DTM FILE" in dtm_text
-    assert "0, 4, 2, 0" in dtm_text
+    lines = dtm_text.splitlines()
+    assert lines[0].startswith("surface.str")            # the .dtm names its string file
+    assert "TRISOLATION, 1" in dtm_text
+    # Triangle records: number, three point numbers, three neighbours
+    assert [v.strip() for v in lines[3].split(",")][:4] == ["1", "1", "2", "3"]
+    assert lines[-1].strip() == "END"
+    # The string file holds northing before easting
+    first = dtm_str.read_text(encoding="ascii").splitlines()[3]
+    assert [float(v) for v in first.split(",")[1:4]] == [0.0, 10.0, 12.0]

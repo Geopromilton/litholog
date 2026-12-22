@@ -407,7 +407,7 @@ class ChemDoc(QWidget):
         else:
             fig, ax = plt.subplots(figsize=(10, 7.4), layout="constrained")
             if name == 'Piper':
-                t = f"Piper diagram – {self.title}" if self.title else "Piper diagram"
+                t = f"Piper diagram - {self.title}" if self.title else "Piper diagram"
                 hc.piper(self.df, ax, t)
             elif name == 'Durov':
                 hc.durov(self.df, ax)
@@ -647,7 +647,7 @@ class InfluenceDialog(QDialog):
 class RechargeDialog(QDialog):
     def __init__(self, readings, codes, legend, sy=None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Recharge – water-table fluctuation method")
+        self.setWindowTitle("Recharge - water-table fluctuation method")
         self.resize(500, 420)
         self.readings = list(readings)
         f = QFormLayout(self)
@@ -737,7 +737,7 @@ class RechargeDialog(QDialog):
 class SceneItemDialog(QDialog):
     def __init__(self, label, kind, st, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"Properties – {label}")
+        self.setWindowTitle(f"Properties - {label}")
         self.kind = kind
         self.st = dict(st)
         self.color = self.st.get('color', '#E0524F')
@@ -1058,8 +1058,8 @@ class MainWindow(QMainWindow):
         f = QFormLayout(g)
         
         self.p_method = QComboBox()
-        self.p_method.addItem("Horizons – correlated layers", "horizons")
-        self.p_method.addItem("Voxel – indicator interpolation", "voxel")
+        self.p_method.addItem("Horizons - correlated layers", "horizons")
+        self.p_method.addItem("Voxel - indicator interpolation", "voxel")
         self.p_method.setToolTip(
             "Horizons: every layer is traced from hole to hole and its thickness interpolated, so thin repeated layers stay continuous, like GMS 'Horizons → Solids'.\n"
             "Voxel: each cell takes the lithology most boreholes have at that depth (good for irregular bodies/lenses)."
@@ -1311,7 +1311,7 @@ class MainWindow(QMainWindow):
             self.data_path = path
             self.boundary_path = boundary
             self.legend_path = legend
-            self.setWindowTitle(f"LithoLog Studio – {p.name}")
+            self.setWindowTitle(f"LithoLog Studio - {p.name}")
             self._refresh_tree()
             td = p.boreholes["total_depth"].dropna().sum() if ("total_depth" in p.boreholes.columns) else 0.0
             self.log(f"Loaded {len(p.ids)} boreholes ({td:,.1f} m drilled).")
@@ -1558,7 +1558,7 @@ class MainWindow(QMainWindow):
             
         # 4. Terrain DEM
         if self.dem is not None:
-            d_it = QTreeWidgetItem(root, [f"Terrain DEM ({np.nanmin(self.dem.z):.0f} – {np.nanmax(self.dem.z):.0f} m)"])
+            d_it = QTreeWidgetItem(root, [f"Terrain DEM ({np.nanmin(self.dem.z):.0f} - {np.nanmax(self.dem.z):.0f} m)"])
             d_it.setIcon(0, theme.icon("mdi6.terrain", color=getattr(theme, "ACCENT", "#2E6F9E")))
             checkable(d_it, ("scene", "terrain"), "scene", "terrain")
             d_it.setCheckState(0, Qt.Checked if self.ribbon.buttons.get("sh_terrain", None) and self.ribbon.buttons["sh_terrain"].isChecked() else Qt.Unchecked)
@@ -1888,7 +1888,7 @@ class MainWindow(QMainWindow):
             self.vol.setItem(i, 3, it3)
             
             st_val = row.get("storage_mcm", 0.0)
-            it4 = QTableWidgetItem(f"{st_val:,.2f}" if st_val else "–")
+            it4 = QTableWidgetItem(f"{st_val:,.2f}" if st_val else "-")
             it4.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it4.setFlags(it4.flags() & ~Qt.ItemIsEditable)
             self.vol.setItem(i, 4, it4)
@@ -2352,7 +2352,7 @@ class MainWindow(QMainWindow):
                 ax.set_axis_off()
                 self.doc_valid.set_figure(f)
                 self.docs.setCurrentWidget(self.doc_valid)
-            self.log(f"Cross-validation of {r['per_hole']['borehole_id'].nunique()} boreholes — depth logged correctly (mean):")
+            self.log(f"Cross-validation of {r['per_hole']['borehole_id'].nunique()} boreholes - depth logged correctly (mean):")
             for _, row in r["summary"].iterrows():
                 self.log(f"  {METHODS[row['method']]}: {row['match_mean']:.0f} %")
             for _, row in r["per_unit"].iterrows():

@@ -128,7 +128,7 @@ def observation_wells_table(project: Project, statistic: str = "latest") -> pd.D
         g["date"] = pd.to_datetime(g["date"], errors="coerce")
         d = g["depth"].astype(float)
         if statistic == "latest":
-            val = float(g.sort_values("date").iloc[-1]["depth"])
+            val = float(g.sort_values("date", na_position="first").iloc[-1]["depth"])
         elif statistic == "mean":
             val = float(d.mean())
         elif statistic == "min":

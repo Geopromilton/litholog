@@ -40,7 +40,7 @@ def test_project_dossier_zip_archive(tmp_path):
     assert dxf_p.exists() and dxf_p.stat().st_size > 500
 
     kmz_p = tmp_path / "boreholes.kmz"
-    export_kmz(project, kmz_p)
+    export_kmz(project, kmz_p, crs="EPSG:32644")
     assert kmz_p.exists() and kmz_p.stat().st_size > 500
 
     str_p = tmp_path / "boreholes.str"

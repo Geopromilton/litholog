@@ -70,7 +70,7 @@ def sidebar():
             help="LithoLog Excel workbook, or a GMS borehole file (Name, X, Y, Z, Material).")
         legend_up = st.sidebar.file_uploader(
             "Legend (optional)", type=["csv", "xlsx"],
-            help="Code, Name, Color, Pattern — names and colours for your lithology codes.")
+            help="Code, Name, Color, Pattern - names and colours for your lithology codes.")
         bnd_ups = st.sidebar.file_uploader(
             "Study-area boundary (optional)", type=["zip", "shp", "shx", "dbf", "prj", "cpg"],
             accept_multiple_files=True,
@@ -419,13 +419,13 @@ def tab_help():
 2. Work through the tabs; every result can be downloaded.
 
 ### What each tab does
-* **Overview** – locations, data check (overlaps, gaps, unknown codes), legend.
-* **Strip logs** – printable A4 logs: lithology, descriptions, well construction, water levels,
+* **Overview** - locations, data check (overlaps, gaps, unknown codes), legend.
+* **Strip logs** - printable A4 logs: lithology, descriptions, well construction, water levels,
   downhole curves.
-* **Cross-section** – correlated section through chosen holes (or along a line).
-* **Fence** – 3D fence diagram joining neighbouring holes.
-* **Maps** – contour maps (ground, top/base/depth/thickness of a unit, water table) with grids for GIS.
-* **3D model** – smooth lithology solids, volumes and groundwater storage.
+* **Cross-section** - correlated section through chosen holes (or along a line).
+* **Fence** - 3D fence diagram joining neighbouring holes.
+* **Maps** - contour maps (ground, top/base/depth/thickness of a unit, water table) with grids for GIS.
+* **3D model** - smooth lithology solids, volumes and groundwater storage.
 
 Correlation and interpolation between boreholes are interpretations: check them against your
 geological knowledge. LithoLog v{litholog.__version__} · MIT licence.

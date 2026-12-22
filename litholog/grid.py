@@ -54,7 +54,7 @@ def borehole_values(project: Project, attr: str) -> pd.DataFrame:
         us = units(bh)
         hit = [u for u in us if u.code.upper() == code]
         ground = us[0].top if us else (bh.elevation if bh.has_elevation else np.nan)
-        wl = bh.water_levels.dropna(subset=["depth"])
+        dtw = bh.latest_water_level
         if kind == "ground":
             v = bh.elevation
         elif kind == "top" and hit:
@@ -65,10 +65,10 @@ def borehole_values(project: Project, attr: str) -> pd.DataFrame:
             v = ground - hit[0].top
         elif kind == "thickness" and us:
             v = sum(u.thick for u in hit)
-        elif kind == "water" and len(wl) and bh.has_elevation:
-            v = bh.elevation - wl.iloc[-1]["depth"]
-        elif kind == "dtw" and len(wl):
-            v = wl.iloc[-1]["depth"]
+        elif kind == "water" and pd.notna(dtw) and bh.has_elevation:
+            v = bh.elevation - dtw
+        elif kind == "dtw":
+            v = dtw
         elif kind == "total_depth":
             v = bh.depth
         rows.append({"borehole_id": bh.id, "x": bh.x, "y": bh.y, "value": v})

@@ -187,7 +187,7 @@ def wells_from_project(project) -> Wells | None:
         if len(wl) and pd.notna(bh.x):
             rows.append({"well_id": bh.id, "x": bh.x, "y": bh.y,
                          "ground": bh.elevation if bh.has_elevation else np.nan,
-                         "latest": wl.iloc[-1]["depth"]})
+                         "latest": bh.latest_water_level})
     if not rows:
         return None
     return Wells(pd.DataFrame(rows), ["latest"], "borehole water levels")

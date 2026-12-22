@@ -35,6 +35,8 @@ COLUMN_ALIASES = {
         "x": ["x", "easting", "longitude", "lon", "long"],
         "y": ["y", "northing", "latitude", "lat"],
         "elevation": ["elevation", "elev", "rl", "ground_level", "ground_elevation", "gl", "z"],
+        "dip": ["dip", "collar_dip", "hole_dip"],
+        "azimuth": ["azimuth", "collar_azimuth", "hole_azimuth"],
         "total_depth": ["total_depth", "td", "depth", "drilled_depth", "total_drilled_depth"],
     },
     "lithology": {
@@ -104,7 +106,7 @@ COLUMN_ALIASES = {
     "fractures": {
         "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id"],
         "depth": ["depth", "md"],
-        "dip": ["dip", "inclination"],
+        "dip": ["dip", "dip_angle"],
         "dip_direction": ["dip_direction", "dip_dir", "azimuth", "dir"],
         "aperture": ["aperture", "width"],
         "yield": ["yield", "flow", "water_yield"],
@@ -343,33 +345,51 @@ def load_gms(path, name: str | None = None) -> Project:
     return Project(**tables, name=name or path.stem)
 
 
+WORKBOOK = {  # table -> (sheet name, printed column headings)
+    "boreholes": ("Boreholes", {"borehole_id": "Borehole ID", "x": "X", "y": "Y",
+                                "elevation": "Elevation (m amsl)", "total_depth": "Total depth (m)"}),
+    "lithology": ("Lithology", {"borehole_id": "Borehole ID", "from": "From (m)", "to": "To (m)", "code": "Code",
+                                "description": "Description"}),
+    "construction": ("Construction", {"borehole_id": "Borehole ID", "from": "From (m)", "to": "To (m)",
+                                      "element": "Element", "diameter": "Diameter (mm)", "material": "Material"}),
+    "water_levels": ("WaterLevels", {"borehole_id": "Borehole ID", "date": "Date",
+                                     "depth": "Depth to water (m bgl)"}),
+    "downhole": ("Downhole", {"borehole_id": "Borehole ID", "depth": "Depth (m)", "parameter": "Parameter",
+                              "value": "Value", "unit": "Unit"}),
+    "geotech": ("Geotech", {"borehole_id": "Borehole ID", "from": "From (m)", "to": "To (m)", "spt_n": "SPT N",
+                            "n60": "N60", "rqd": "RQD (%)", "recovery": "Recovery (%)",
+                            "weathering": "Weathering"}),
+    "water_quality": ("WaterQuality", {"borehole_id": "Borehole ID", "date": "Date", "ca": "Ca (mg/L)",
+                                       "mg": "Mg (mg/L)", "na": "Na (mg/L)", "k": "K (mg/L)", "cl": "Cl (mg/L)",
+                                       "so4": "SO4 (mg/L)", "hco3": "HCO3 (mg/L)", "co3": "CO3 (mg/L)",
+                                       "no3": "NO3 (mg/L)", "ph": "pH", "tds": "TDS (mg/L)", "ec": "EC (uS/cm)"}),
+    "survey": ("Survey", {"borehole_id": "Borehole ID", "depth": "Depth (m)", "dip": "Dip (deg)",
+                          "azimuth": "Azimuth (deg)"}),
+    "assays": ("Assays", {"borehole_id": "Borehole ID", "from": "From (m)", "to": "To (m)"}),
+    "fractures": ("Fractures", {"borehole_id": "Borehole ID", "depth": "Depth (m)", "dip": "Dip (deg)",
+                                "dip_direction": "Dip direction (deg)", "aperture": "Aperture (mm)",
+                                "yield": "Yield (lps)", "remarks": "Remarks"}),
+}
+
+
 def write_project(project: Project, path) -> Path:
-    """Save a project as a LithoLog workbook (e.g. after importing GMS data)."""
+    """Save every table of a project as a LithoLog workbook that ``load_project`` reads back."""
     path = Path(path)
-    heads = {
-        "boreholes": {"borehole_id": "Borehole ID", "x": "X", "y": "Y", "elevation": "Elevation (m amsl)",
-                      "total_depth": "Total depth (m)"},
-        "lithology": {"borehole_id": "Borehole ID", "from": "From (m)", "to": "To (m)", "code": "Code",
-                      "description": "Description"},
-        "construction": {"borehole_id": "Borehole ID", "from": "From (m)", "to": "To (m)",
-                         "element": "Element", "diameter": "Diameter (mm)", "material": "Material"},
-        "water_levels": {"borehole_id": "Borehole ID", "date": "Date", "depth": "Depth to water (m bgl)"},
-        "downhole": {"borehole_id": "Borehole ID", "depth": "Depth (m)", "parameter": "Parameter",
-                     "value": "Value", "unit": "Unit"},
-    }
-    sheet = {"boreholes": "Boreholes", "lithology": "Lithology", "construction": "Construction",
-             "water_levels": "WaterLevels", "downhole": "Downhole"}
     used = set(project.lithology["code"])
+    types = sorted(project.legend, key=lambda t: t.code not in used)
     legend = pd.DataFrame([{"Code": t.code, "Name": t.name, "Color": t.color, "Pattern": t.pattern,
-                            "Group": t.group} for t in project.legend if t.code in used]
-                          + [{"Code": t.code, "Name": t.name, "Color": t.color, "Pattern": t.pattern,
-                              "Group": t.group} for t in project.legend if t.code not in used])
+                            "Group": t.group} for t in types])
     with pd.ExcelWriter(path, engine="openpyxl") as xw:
         pd.DataFrame(_INSTRUCTIONS, columns=["Topic", "Notes"]).to_excel(xw, sheet_name="Instructions", index=False)
-        for table, cols in heads.items():
+        for table, (sheet, heads) in WORKBOOK.items():
             df = getattr(project, table)
-            extra = [c for c in df.columns if c not in cols]
-            df[list(cols) + extra].rename(columns=cols).to_excel(xw, sheet_name=sheet[table], index=False)
+            if table not in ("boreholes", "lithology", "construction", "water_levels", "downhole") and not len(df):
+                continue
+            extra = [c for c in df.columns if c not in heads]
+            df = df.reindex(columns=list(heads) + extra)
+            if table == "boreholes" and project.crs and "crs" not in extra:
+                df = df.assign(CRS=project.crs)
+            df.rename(columns=heads).to_excel(xw, sheet_name=sheet, index=False)
         legend.to_excel(xw, sheet_name="Legend", index=False)
         _style_workbook(xw.book)
     return path
@@ -416,7 +436,17 @@ def _load_tables(path: Path, name: str | None) -> Project:
         leg = leg.rename(columns={"colour": "color", "fill": "color", "lithology": "name"})
         legend = legend.updated(leg.to_dict("records"))
 
-    return Project(**tables, legend=legend, name=name or path.stem, notes=notes)
+    crs = ""
+    if "crs" in tables["boreholes"]:
+        named = tables["boreholes"].pop("crs").dropna().astype(str).str.strip()
+        crs = _crs_text(named.iloc[0]) if len(named) else ""
+    return Project(**tables, legend=legend, name=name or path.stem, notes=notes, crs=crs)
+
+
+def _crs_text(v) -> str:
+    """"32643", "32643.0" or "EPSG:32643" -> "EPSG:32643"."""
+    v = re.sub(r"\.0$", "", str(v).strip())
+    return f"EPSG:{v}" if v.isdigit() else v
 
 
 # ---------------------------------------------------------------------------
@@ -438,6 +468,16 @@ _INSTRUCTIONS = [
     ("WaterLevels", "Optional. Depth to water in m below ground level, with date."),
     ("Downhole", "Optional. Long format: one row per reading (Depth, Parameter, Value, Unit), "
                  "e.g. resistivity, gamma, EC, yield."),
+    ("Geotech", "Optional. Borehole ID, From, To, SPT N, RQD (%), Recovery (%), Weathering."),
+    ("Survey", "Optional. Borehole ID, Depth, Dip (degrees, -90 = straight down), Azimuth (degrees from north). "
+               "Holes without a survey are vertical, unless Boreholes gives a Dip and Azimuth."),
+    ("Assays", "Optional. Borehole ID, From, To, then one column per element (e.g. Fe_pct, Au_gpt) and, if "
+               "measured, Density. \"<0.01\" is read as half the detection limit."),
+    ("Fractures", "Optional. Borehole ID, Depth, Dip, Dip direction, Aperture, Yield."),
+    ("WaterQuality", "Optional. Borehole ID, Date, Ca, Mg, Na, K, HCO3 (or Alkalinity as CaCO3), CO3, Cl, SO4, "
+                     "NO3 in mg/L, pH, TDS and EC."),
+    ("CRS", "Optional column in Boreholes: the EPSG code of X and Y, e.g. EPSG:32643. Used for Google Earth, "
+            "latitude/longitude boundaries and DEMs."),
     ("Legend", "Code, Name, Color (hex like #F3E196), Pattern. Patterns can be combined with '+', "
                "e.g. crosses+fractures. Available patterns: " + ", ".join(PATTERNS)),
     ("", ""),

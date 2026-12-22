@@ -157,25 +157,30 @@ def export_boreholes_dxf(project: Project, path: Path | str, legend: Legend | No
         label = f"{bh.id} (El:{elev:.1f}m, TD:{depth:.1f}m)"
         doc.add_text(label, bh.x + 1.0, bh.y + 1.0, elev, height=2.0, layer="COLLARS", color=7)
 
-        # Full borehole axis line
-        doc.add_line(bh.x, bh.y, elev, bh.x, bh.y, elev - depth, layer="BOREHOLES", color=8)
+        # Hole axis, along the surveyed path
+        axis = bh.path(np.linspace(0, depth, 25)) if bh.is_deviated else bh.path([0.0, depth])
+        if bh.is_deviated:
+            doc.add_polyline_3d(axis, layer="BOREHOLES", color=8)
+        else:
+            doc.add_line(*axis[0], *axis[1], layer="BOREHOLES", color=8)
 
         # Lithology intervals
         for _, r in bh.lithology.iterrows():
             f, t, code = r.get("from"), r.get("to"), str(r.get("code", "")).strip().upper()
             if pd.isna(f) or pd.isna(t) or t <= f:
                 continue
-            z_top = elev - f
-            z_bot = elev - t
-            ltype = legend.get(code)
-            aci = _hex_to_aci(ltype.color)
+            aci = _hex_to_aci(legend.get(code).color)
             layer_name = doc.add_layer(f"LITH_{code}", aci)
-            doc.add_line(bh.x, bh.y, z_top, bh.x, bh.y, z_bot, layer=layer_name, color=aci)
+            pts = bh.path(np.linspace(f, t, max(2, int((t - f) / 5) + 1)) if bh.is_deviated else [f, t])
+            if len(pts) > 2:
+                doc.add_polyline_3d(pts, layer=layer_name, color=aci)
+            else:
+                doc.add_line(*pts[0], *pts[1], layer=layer_name, color=aci)
 
-        # Water level marker
-        wl = bh.water_levels.dropna(subset=["depth"])
-        if len(wl) and bh.has_elevation:
-            wl_z = elev - wl.iloc[-1]["depth"]
+        # Water level marker (levels are measured vertically from the ground)
+        dtw = bh.latest_water_level
+        if pd.notna(dtw) and bh.has_elevation:
+            wl_z = elev - dtw
             doc.add_point(bh.x, bh.y, wl_z, layer="WATER_TABLE", color=5)
             doc.add_text(f"WL: {wl_z:.2f}m", bh.x + 1.0, bh.y - 1.0, wl_z, height=1.5, layer="WATER_TABLE", color=5)
 
@@ -229,7 +234,7 @@ def export_section_dxf(project: Project, line: SectionLine, path: Path | str,
     for (st, bh), us in zip(holes, unit_sets):
         wl = bh.water_levels.dropna(subset=["depth"])
         if len(wl) and us and bh.has_elevation:
-            wl_z = (bh.elevation - wl.iloc[-1]["depth"]) * ve
+            wl_z = (bh.elevation - bh.latest_water_level) * ve
             wl_pts.append((st.s, wl_z, 0.0))
     if len(wl_pts) >= 2:
         doc.add_polyline_3d(wl_pts, layer="WATER_TABLE", color=5, closed=False)

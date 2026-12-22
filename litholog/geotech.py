@@ -130,7 +130,7 @@ def classify_uscs(
         else:
             # 5% to 12% fines (dual symbol)
             prefix = "GW" if well_graded else "GP"
-            suffix = "GC" if fines_clay else "GM"
+            suffix = "GC" if (fines_clay or fines_dual) else "GM"  # ASTM D2487: CL-ML fines count as clayey
             return USCSResult(f"{prefix}-{suffix}", f"Dual gravel ({prefix}-{suffix})", "Coarse-grained", f"Gravel with {fines_pct:.1f}% fines")
     else:
         # SANDS
@@ -145,7 +145,7 @@ def classify_uscs(
         else:
             # 5% to 12% fines (dual symbol)
             prefix = "SW" if well_graded else "SP"
-            suffix = "SC" if fines_clay else "SM"
+            suffix = "SC" if (fines_clay or fines_dual) else "SM"  # ASTM D2487: CL-ML fines count as clayey
             return USCSResult(f"{prefix}-{suffix}", f"Dual sand ({prefix}-{suffix})", "Coarse-grained", f"Sand with {fines_pct:.1f}% fines")
 
 
@@ -215,6 +215,8 @@ def correct_spt_n(
     else:
         cr = 0.75
 
+    if raw_n < 0 or energy_ratio <= 0:
+        raise ValueError("Blow count and hammer energy must be positive")
     n60 = raw_n * (energy_ratio / 60.0) * cb * cs * cr
 
     sigma_v = effective_overburden_kpa if effective_overburden_kpa else rod_length_m * 18.0
@@ -223,6 +225,13 @@ def correct_spt_n(
     n1_60 = n60 * cn
 
     return SPTResult(round(n60, 1), round(n60, 1), round(n1_60, 1), round(sigma_v, 1))
+
+
+def effective_stress(depth_m: float, water_depth_m: float | None = None, unit_weight: float = 18.0,
+                     saturated_weight: float = 20.0) -> float:
+    """Vertical effective stress (kPa) at a depth, with the water table at ``water_depth_m``."""
+    dry = depth_m if water_depth_m is None else min(depth_m, max(water_depth_m, 0.0))
+    return dry * unit_weight + (depth_m - dry) * (saturated_weight - 9.81)
 
 
 def rqd_quality(rqd_pct: float) -> tuple[str, str]:
