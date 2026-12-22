@@ -103,10 +103,21 @@ def prepare(argv: list[str], note=lambda text: None, script: list[str] | None = 
             return None
         import ctypes
 
+        # Without these Mesa offers OpenGL 3.0 to a program that does not name a version. It can do 3.3.
+        os.environ.setdefault("MESA_GL_VERSION_OVERRIDE", "3.3")
+        os.environ.setdefault("MESA_GLSL_VERSION_OVERRIDE", "330")
         ctypes.WinDLL(str(lib))          # loaded first, so VTK gets this one
         # Qt would otherwise load its own copy under another name, and a context made by one copy
         # crashes the other. "desktop" makes Qt ask for opengl32.dll, which is now this one.
         os.environ["QT_OPENGL"] = "desktop"
+        from PySide6.QtGui import QSurfaceFormat
+
+        f = QSurfaceFormat()
+        f.setVersion(3, 2)
+        f.setProfile(QSurfaceFormat.OpenGLContextProfile.CoreProfile)
+        f.setDepthBufferSize(24)
+        f.setStencilBufferSize(8)
+        QSurfaceFormat.setDefaultFormat(f)
         note(f"software graphics: {lib}")
         return None
     try:

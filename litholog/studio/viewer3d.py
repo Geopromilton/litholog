@@ -15,6 +15,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from pyvistaqt import QtInteractor
 
+from ..gradeplots import _label
 from ..survey import interpolate_path, minimum_curvature
 from . import render, theme
 from .legendbar import LegendBar
@@ -507,7 +508,7 @@ class Viewer3D(QWidget):
         v = gm.grades[element]
         keep = gm.mask & np.isfinite(v) & (v >= (-np.inf if cutoff is None else cutoff))
         return self._show_blocks("grade", gm.x, gm.y, gm.z, gm.cell, gm.dz, v, keep,
-                                 f"{element} ({unit})" if unit else element)
+                                 f"{_label(element)} ({unit})" if unit else _label(element))
 
     def _show_blocks(self, kind, x, y, z, cell, dz, v, keep, title):
         for k in ("property", "grade"):
@@ -570,6 +571,13 @@ class Viewer3D(QWidget):
         for i, v in enumerate(ticks):
             names.InsertNextValue(f"{v:.0f}" if 0 < i < len(ticks) - 1 else "")
         axes.SetAxisLabels(0, names)
+        high = vtkStringArray()                    # the lowest elevation sits on the northing at the corner
+        for i, v in enumerate(np.linspace(b[4], b[5], counts[2])):
+            high.InsertNextValue(f"{v:.0f}" if i else "")
+        axes.SetAxisLabels(2, high)
+        for k in range(3) if self._print > 1 else ():
+            axes.GetTitleTextProperty(k).SetFontFamilyToTimes()
+            axes.GetLabelTextProperty(k).SetFontFamilyToTimes()
         if self._print > 1:             # a large picture: numbers and titles keep their distance
             axes.SetLabelOffset(axes.GetLabelOffset() * self._print)
             far = axes.GetTitleOffset()
@@ -701,7 +709,8 @@ class Viewer3D(QWidget):
         screen, sizes = self.plotter, (self.label_size, self.axis_size)
         w, h = screen.window_size
         k = width / w
-        big = pv.Plotter(off_screen=True, window_size=(width, max(1, round(h * k))), lighting="none")
+        tall = round(h * k) if not view or view == "current" else round(width * 0.8)      # trimmed again below
+        big = pv.Plotter(off_screen=True, window_size=(width, max(1, tall)), lighting="none")
         try:
             self.plotter, self.label_size, self.axis_size = big, max(6, round(text_px)), max(6, round(text_px * 0.8))
             self._print = max(k, 1.001)
@@ -733,12 +742,26 @@ class Viewer3D(QWidget):
             self._labels()
             if view and view != "current":
                 self.set_view(view, render=False)
+                for _ in range(3):       # fill the page; the text does not grow with the zoom, so look again
+                    small = big.screenshot(return_img=True)[::8, ::8].astype(int)
+                    ink = np.abs(small - small[-1, 0]).sum(axis=2) > 24
+                    fit = [0.95 * n / 2 / max(np.abs(np.flatnonzero(ink.any(axis=1 - ax)) - n / 2).max(), 1)
+                           for ax, n in enumerate(small.shape[:2]) if ink.any()]
+                    if not fit or 0.98 < min(fit) < 1.12:
+                        break
+                    big.camera.zoom(float(np.clip(min(fit), 0.6, 2.5)))
+                    big.render()
             else:
                 big.camera_position = screen.camera_position
                 big.camera.view_angle = screen.camera.view_angle
                 big.camera.parallel_projection = screen.camera.parallel_projection
                 big.renderer.ResetCameraClippingRange()
-            return big.screenshot(return_img=True)
+            img = big.screenshot(return_img=True)
+            used = np.flatnonzero((np.abs(img.astype(int) - img[-1, 0]).sum(axis=2) > 24).any(axis=1))
+            if view and view != "current" and len(used):                       # and no empty bands above and below
+                pad = round(text_px)
+                img = img[max(0, used[0] - pad):used[-1] + pad]
+            return img
         finally:
             self.plotter, (self.label_size, self.axis_size) = screen, sizes
             self._print = 1.0

@@ -249,7 +249,6 @@ def cross_validation_figure(gm: GradeBlockModel, element: str, title: str = ""):
     return fig
 
 
-@paper()
 def _money(v: float) -> str:
     for size, name in ((1e9, "billion"), (1e6, "million")):
         if abs(v) >= size:
@@ -257,6 +256,7 @@ def _money(v: float) -> str:
     return f"{v:,.0f}"
 
 
+@paper()
 def pit_figure(shell, title: str = "", currency: str = ""):
     """Plan of the pit depth and a section through its deepest point."""
     s = shell.summary

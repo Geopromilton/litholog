@@ -115,7 +115,7 @@ def fence_figure(project: Project, edges, legend: Legend | None = None, ve: floa
     xs = [holes[i].x for i in ids]
     ys = [holes[i].y for i in ids]
     zs = [z for i in ids for u in us[i] for z in (u.top, u.bot)]
-    ax.set_xlim(min(xs), max(xs))
+    ax.set_xlim(min(xs), max(xs) + 0.07 * (max(xs) - min(xs)))      # room between the last hole and the scale
     ax.set_ylim(min(ys), max(ys))
     ax.set_zlim(min(zs), max(zs))
     ax.margins(0)
