@@ -180,17 +180,28 @@ def load_wells(path, crs: str | None = None, near=None) -> Wells:
 
 
 def wells_from_project(project) -> Wells | None:
-    """Latest water level at each borehole (WaterLevels sheet) as Wells."""
+    """Water levels of the boreholes (WaterLevels sheet) as Wells.
+
+    One reading per measuring date, or per month when there are more than a dozen dates, so that a pre- and
+    a post-monsoon campaign can be compared; the last reading, "latest", takes each hole's newest level."""
+    levels = {bh.id: bh.water_levels.dropna(subset=["depth"]) for bh in project if pd.notna(bh.x)}
+    dates = pd.to_datetime(pd.concat([w["date"] for w in levels.values()]) if levels else [], errors="coerce").dropna()
+    fmt = "%Y-%m-%d" if dates.dt.normalize().nunique() <= 12 else "%Y-%m"
+    seasons = sorted(set(dates.dt.strftime(fmt)))
     rows = []
     for bh in project:
-        wl = bh.water_levels.dropna(subset=["depth"])
-        if len(wl) and pd.notna(bh.x):
-            rows.append({"well_id": bh.id, "x": bh.x, "y": bh.y,
-                         "ground": bh.elevation if bh.has_elevation else np.nan,
-                         "latest": bh.latest_water_level})
+        wl = levels.get(bh.id)
+        if wl is None or not len(wl):
+            continue
+        row = {"well_id": bh.id, "x": bh.x, "y": bh.y, "ground": bh.elevation if bh.has_elevation else np.nan}
+        when = pd.to_datetime(wl["date"], errors="coerce").dt.strftime(fmt)
+        row.update(wl["depth"].astype(float).groupby(when).mean())
+        rows.append({**row, "latest": bh.latest_water_level})
     if not rows:
         return None
-    return Wells(pd.DataFrame(rows), ["latest"], "borehole water levels")
+    if len(seasons) < 2:
+        seasons = []
+    return Wells(pd.DataFrame(rows), [*seasons, "latest"], "borehole water levels")
 
 
 def _sample(grid_x, grid_y, z, px, py):

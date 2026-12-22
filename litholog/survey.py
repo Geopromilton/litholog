@@ -136,3 +136,88 @@ def interpolate_path(stations: list[SurveyStation], depths: list[float] | np.nda
         th = beta * (d[m] - md[seg]) / L
         out[m] = P[seg] + (L / beta) * (np.sin(th)[:, None] * T[seg] + (1 - np.cos(th))[:, None] * n)
     return out
+
+
+def trajectory_table(project, step: float | None = None) -> pd.DataFrame:
+    """Surveyed path of every hole: depth, dip, azimuth, x, y, z, true vertical depth, offset from the collar
+    and dog-leg severity (degrees per 30 m). Stations as surveyed, or every ``step`` metres."""
+    rows = []
+    for bh in project:
+        if pd.isna(bh.x) or pd.isna(bh.y):
+            continue
+        z0 = bh.elevation if bh.has_elevation else 0.0
+        sv = bh.survey_table()
+        st = minimum_curvature(bh.x, bh.y, z0, sv)
+        if step:
+            depths = np.unique(np.r_[np.arange(0.0, bh.depth, step), bh.depth])
+        else:
+            depths = np.unique(np.r_[[s.depth for s in st if s.depth <= bh.depth + 1e-9], bh.depth])
+        p = interpolate_path(st, depths)
+        sd = np.array([s.depth for s in st])
+        dips, azi = np.array([s.dip for s in st]), np.array([s.azimuth for s in st])
+        k = np.clip(np.searchsorted(sd, depths + 1e-9, side="right") - 1, 0, len(sd) - 1)
+        for d, q, i in zip(depths, p, k):
+            dls = np.nan
+            if i > 0 and sd[i] > sd[i - 1]:
+                i1, i2 = np.radians(90 + dips[i - 1]), np.radians(90 + dips[i])
+                c = np.cos(i2 - i1) - np.sin(i1) * np.sin(i2) * (1 - np.cos(np.radians(azi[i] - azi[i - 1])))
+                dls = float(np.degrees(np.arccos(np.clip(c, -1, 1))) * 30 / (sd[i] - sd[i - 1]))
+            rows.append({"borehole_id": bh.id, "depth": float(d), "dip": dips[i], "azimuth": azi[i], "x": q[0], "y": q[1],
+                         "z": q[2], "tvd": z0 - q[2], "offset": float(np.hypot(q[0] - bh.x, q[1] - bh.y)),
+                         "dogleg_per_30m": dls, "surveyed": bool(len(sv))})
+    return pd.DataFrame(rows)
+
+
+def survey_figure(project, title: str = ""):
+    """Plan of the drilled paths (offsets enlarged) and offset against vertical depth."""
+    import matplotlib.pyplot as plt
+
+    from .style import NAVY, halo, publication_style
+
+    t = trajectory_table(project, 2.0)
+    if not len(t) or not t["surveyed"].any():
+        raise ValueError("No deviation surveys: fill the Survey sheet (borehole_id, depth, dip, azimuth), or give a "
+                         "dip and azimuth in the Boreholes sheet")
+    t = t[t["surveyed"]]
+    ends = t.groupby("borehole_id", sort=False).last()
+    span = max(np.ptp(t["x"]), np.ptp(t["y"]), 1.0)
+    big = float(ends["offset"].max())
+    mag = 1.0
+    if big > 0 and span / big > 12:  # paths too short to see at map scale
+        mag = max(1.0, float(f"{0.09 * span / big:.1g}"))
+    with publication_style():
+        fig, axes = plt.subplots(1, 2, figsize=(9.6, 5.4), layout="constrained")
+        fig.suptitle("Drillhole deviation" + (f": {title}" if title else ""), fontsize=13, fontweight="bold", color=NAVY)
+        cm = plt.get_cmap("viridis")
+        top = max(big, 1e-6)
+        for bid, g in t.groupby("borehole_id", sort=False):
+            col = cm(0.9 * ends.loc[bid, "offset"] / top)
+            x0, y0 = g["x"].iloc[0], g["y"].iloc[0]
+            axes[0].plot(x0 + (g["x"] - x0) * mag, y0 + (g["y"] - y0) * mag, color=col, lw=1.8)
+            axes[0].plot(x0, y0, "o", ms=4, color="black", zorder=4)
+            axes[0].annotate(bid, (x0, y0), xytext=(-4, -4), textcoords="offset points", ha="right", va="top", fontsize=8,
+                             path_effects=halo())
+            axes[1].plot(g["offset"], g["tvd"], color=col, lw=1.3)
+        far = ends["offset"].idxmax()
+        axes[1].annotate(f"{far}: {ends.loc[far, 'offset']:.1f} m", (ends.loc[far, "offset"], ends.loc[far, "tvd"]),
+                         xytext=(-6, -8), textcoords="offset points", ha="right", va="top", fontsize=9, path_effects=halo())
+        axes[0].set_aspect("equal", adjustable="datalim")
+        axes[0].margins(0.08)
+        axes[0].ticklabel_format(style="plain", useOffset=False)
+        axes[0].locator_params(axis="x", nbins=4)
+        axes[0].set_xlabel("Easting (m)")
+        axes[0].set_ylabel("Northing (m)")
+        axes[0].set_title("(a) Plan of the paths" + (f", offsets x{mag:g}" if mag > 1 else ""), fontsize=11)
+        axes[1].set_ylim(t["tvd"].max() * 1.12, 0)
+        axes[1].set_xlim(0, top * 1.08)
+        axes[1].set_xlabel("Horizontal offset from the collar (m)")
+        axes[1].set_ylabel("True vertical depth (m)")
+        axes[1].set_title("(b) Drift with depth", fontsize=11)
+        for a in axes:
+            a.grid(True, lw=0.3, color="#D5DAE1")
+            a.set_axisbelow(True)
+        fig.supxlabel(f"{len(ends)} holes by minimum curvature; mean drift {ends['offset'].mean():.1f} m, "
+                      f"steepest dog-leg {np.nanmax(t['dogleg_per_30m'].fillna(0)):.1f} degrees per 30 m",
+                      fontsize=9.5, color="#444444")
+        fig.canvas.draw()
+    return fig

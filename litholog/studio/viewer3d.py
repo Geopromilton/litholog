@@ -1,6 +1,13 @@
-"""High-quality 3D viewer (VTK through PyVista) embedded in Qt."""
+"""3D scene of the Studio (VTK through PyVista): solids, drillholes, surfaces, grades and pits.
+
+Everything is drawn relative to the middle of the model, because the graphics card works in single
+precision and UTM coordinates would make the surfaces shimmer. ``z`` is multiplied by the vertical
+exaggeration; the axes show the true coordinates and elevations.
+"""
+
 from __future__ import annotations
-from ..paths import debug_log_path
+
+from pathlib import Path
 
 import numpy as np
 import pyvista as pv
@@ -8,6 +15,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from pyvistaqt import QtInteractor
 
+from ..survey import interpolate_path, minimum_curvature
 from . import render, theme
 from .legendbar import LegendBar
 
@@ -32,23 +40,20 @@ VIEW_DIRS = {
     "right": ((1, 0, 0), (0, 0, 1)),
 }
 
+DEFAULT_LOOK = {"texture": "none", "vivid": False, "edges": False, "smooth": True, "lights": False, "ssao": False}
+CONSTRAINT_COLORS = {"pinchout": "#E0524F", "absent": "#8E44AD", "thickness": "#1B7837"}
 
-def solid_to_mesh(solid=None, split: bool = False):
-    """Triangle mesh of a solid."""
-    faces = np.hstack([
-        np.full((len(solid.faces), 1), 3, np.int64),
-        solid.faces.astype(np.int64),
-    ]).ravel()
-    mesh = pv.PolyData(solid.verts.astype(np.float64), faces)
+
+def solid_to_mesh(solid, split: bool = False):
+    """Triangle mesh of a solid, in its own coordinates."""
+    faces = np.hstack([np.full((len(solid.faces), 1), 3, np.int64), solid.faces.astype(np.int64)]).ravel()
+    mesh = pv.PolyData(np.asarray(solid.verts, float), faces)
     return mesh.compute_normals(split_vertices=split, feature_angle=45, auto_orient_normals=True)
 
 
-DEFAULT_LOOK = {
-    "texture": "grain",
-    "vivid": True,
-    "edges": True,
-    "ssao": False,
-}
+def _bar(title):
+    return dict(title=title, vertical=True, position_x=0.90, position_y=0.22, height=0.5, width=0.045,
+                title_font_size=14, label_font_size=12, color=theme.TEXT, fmt="%.4g")
 
 
 class Viewer3D(QWidget):
@@ -59,205 +64,589 @@ class Viewer3D(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-
         self.plotter = QtInteractor(self, auto_update=False)
-        lay.addWidget(self.plotter.interactor)
-
+        lay.addWidget(self.plotter.interactor, 1)
         self.legend = LegendBar(self)
         lay.addWidget(self.legend)
 
         self.background = "theme"
         self.show_axes_grid = True
         self.look = dict(DEFAULT_LOOK)
-        self.label_size = 13
-        self.axis_size = 12
-        self.bh_actors = []
-        self.bh_labels = []
-        self.units = {}
-        self.unit_code = {}
-        self.unit_hz = {}
-        self.edges = {}
-        self.code_vis = {}
-        self.hz_vis = {}
-        self.extras = {}
+        self.label_size, self.axis_size = 13, 11
+        self.scene_state = {}     # (kind, key) -> {visible, color, opacity, width}; survives a redraw
+        self.actors = {}          # (kind, key) -> [actor, ...]
+        self.unit_opacity = {}
+        self.opacity = 1.0
         self.ve = 1.0
-        self._clip_plane = None
-        self._model = None
-
+        self.origin = np.zeros(3)
+        self.bounds = None        # true x0, x1, y0, y1, z0, z1 of what is on show
+        self._model = self._legend = None
+        self._bars = set()
+        self._clip = None
         try:
             self.plotter.enable_anti_aliasing("msaa", multi_samples=8)
-        except Exception:
+        except Exception:  # noqa: BLE001 - some drivers have none; the picture is only less smooth
+            pass
+        self.apply_theme(render=False)
+        self._orientation()
+
+    # -- frame -----------------------------------------------------------------------------------
+
+    def _orientation(self):
+        try:
+            self.plotter.add_axes(xlabel="E", ylabel="N", zlabel="Z", color=self._ink())
+        except Exception:  # noqa: BLE001 - decoration only
             pass
 
-        self.apply_theme(render=False)
-        self._welcome()
+    def _ink(self):
+        """Text colour that reads on the present background."""
+        return {"white": "#1E2530", "sky": "#1E2530", "black": "#E6E9EE",
+                "graphite": "#E6E9EE"}.get(self.background, theme.TEXT)
 
     def apply_theme(self, render: bool = True, render_now: bool | None = None):
-        if render_now is not None:
-            render = render_now
         bg = BACKGROUNDS.get(self.background)
         if bg is None:
-            self.plotter.set_background(theme.BG)
+            self.plotter.set_background(theme.VIEW_BG_BOTTOM, top=theme.VIEW_BG_TOP)
         elif bg[1] is None:
             self.plotter.set_background(bg[0])
         else:
             self.plotter.set_background(bg[0], top=bg[1])
-        if render:
+        self.legend.update()
+        if self.bounds is not None:
+            self._axes()
+        if render if render_now is None else render_now:
             self.plotter.render()
 
     def set_background(self, name: str):
         self.background = name
-        self.apply_theme(render_now=True)
-
-    def _welcome(self):
-        self.plotter.clear()
-        try:
-            cube = pv.Cube()
-            edges = cube.extract_all_edges() if hasattr(cube, "extract_all_edges") else cube
-            self.plotter.add_orientation_widget(edges, color=theme.ACCENT)
-        except Exception:
-            pass
-        self.plotter.reset_camera()
+        self.apply_theme()
 
     def clear(self):
+        self.disable_clip()
+        for title in list(self._bars):
+            self._drop_bar(title)
         self.plotter.clear()
-        self.units.clear()
-        self.unit_code.clear()
-        self.bh_actors.clear()
-        self.bh_labels.clear()
-        self.extras.clear()
+        self.actors.clear()
         self.legend.set_items([])
-        self._welcome()
+        self._orientation()
 
-    def show_model(self, model, solids, legend, ve: float = 1.0, boreholes: bool = True, labels: bool = True, boundary=None, opacity: float = 1.0, cutaway: bool = False):
-        import time
+    def world(self, xyz):
+        """True coordinates to scene coordinates."""
+        p = (np.asarray(xyz, float).reshape(-1, 3) - self.origin)
+        p[:, 2] *= self.ve
+        return p
+
+    def set_frame(self, x, y, z, ve: float):
+        """Centre and true limits of the scene."""
+        self.bounds = np.array([min(x), max(x), min(y), max(y), min(z), max(z)], float)
+        self.origin = np.array([np.mean(self.bounds[:2]), np.mean(self.bounds[2:4]), self.bounds[4]])
+        self.ve = float(ve)
+
+    @staticmethod
+    def auto_ve(project) -> float:
+        """Exaggeration that makes the depth about a third of the width."""
+        b = project.boreholes.dropna(subset=["x", "y"])
+        if len(b) < 2:
+            return 1.0
+        span = max(np.ptp(b["x"].to_numpy(float)), np.ptp(b["y"].to_numpy(float)))
+        deep = max((bh.depth for bh in project), default=0.0)
+        rough = np.ptp(b["elevation"].dropna().to_numpy(float)) if b["elevation"].notna().any() else 0.0
+        v = 0.3 * span / max(deep + rough, 1.0)
+        return 1.0 if v < 1.5 else float(f"{v:.1g}")
+
+    # -- actors ----------------------------------------------------------------------------------
+
+    def _add(self, kind, key, mesh, **kw):
+        """Add a mesh as part of scene item (kind, key), with whatever the user set for it."""
+        st = self.scene_state.get((kind, key), {})
+        if "color" in st and "scalars" not in kw and "texture" not in kw:
+            kw["color"] = st["color"]
+        kw["opacity"] = st.get("opacity", kw.get("opacity", 1.0))
+        if "width" in st and "line_width" in kw:
+            kw["line_width"] = st["width"]
+        n = len(self.actors.get((kind, key), []))
+        a = self.plotter.add_mesh(mesh, name=f"{kind}|{key}|{n}", reset_camera=False, render=False, **kw)
+        a.SetVisibility(bool(st.get("visible", True)))
+        self.actors.setdefault((kind, key), []).append(a)
+        if self._clip is not None and kind in ("unit", "grade", "property"):
+            a.mapper.AddClippingPlane(self._clip)
+        return a
+
+    def remove(self, kind, key=None):
+        for k in [k for k in self.actors if k[0] == kind and (key is None or k[1] == key)]:
+            for a in self.actors.pop(k):
+                self.plotter.remove_actor(a, reset_camera=False, render=False)
+        for title in [t for t in self._bars if t.startswith(kind + ":")]:
+            self._drop_bar(title)
+
+    def _drop_bar(self, tag):
+        self._bars.discard(tag)
         try:
-            with open(debug_log_path(), "a", encoding="utf-8") as f:
-                f.write(f"[{time.strftime('%H:%M:%S')}] [Viewer3D.show_model] Starting with {len(solids)} solids...\n")
-        except Exception:
+            self.plotter.remove_scalar_bar(tag.split(":", 1)[1])
+        except (KeyError, StopIteration):
             pass
-        self.clear()
-        self._model = model
-        self.ve = ve
 
-        legend_items = []
-        for code, solid in solids.items():
-            lt = legend.get(code) if legend is not None else None
-            color = getattr(lt, "color", "#888888") if lt else "#888888"
-            try:
-                mesh = solid_to_mesh(solid)
-                if ve != 1.0:
-                    mesh.points[:, 2] *= ve
-                actor = self.plotter.add_mesh(mesh, color=color, opacity=opacity, name=f"solid_{code}")
-                self.units[code] = actor
-            except Exception as e:
-                try:
-                    with open(debug_log_path(), "a", encoding="utf-8") as f:
-                        f.write(f"[{time.strftime('%H:%M:%S')}] [Viewer3D.show_model] Warning on solid {code}: {e}\n")
-                except Exception:
-                    pass
-            legend_items.append(lt or type("Obj", (), {"code": code, "name": code, "color": color, "visible": True})())
+    def _scalar_bar(self, kind, title):
+        for t in list(self._bars):  # one bar at a time: they share the place
+            self._drop_bar(t)
+        self._bars.add(f"{kind}:{title}")
+        return dict(_bar(title), color=self._ink())
 
-        if boreholes and hasattr(model, "project"):
-            try:
-                self._add_boreholes(model, ve=ve, labels=labels)
-            except Exception as e:
-                try:
-                    with open(debug_log_path(), "a", encoding="utf-8") as f:
-                        f.write(f"[{time.strftime('%H:%M:%S')}] [Viewer3D.show_model] Warning on boreholes: {e}\n")
-                except Exception:
-                    pass
-
-        self.legend.set_items(legend_items)
-        try:
-            self.plotter.reset_camera()
-            self.plotter.render()
-        except Exception as e:
-            try:
-                with open(debug_log_path(), "a", encoding="utf-8") as f:
-                    f.write(f"[{time.strftime('%H:%M:%S')}] [Viewer3D.show_model] Warning on render: {e}\n")
-            except Exception:
-                pass
-        try:
-            with open(debug_log_path(), "a", encoding="utf-8") as f:
-                f.write(f"[{time.strftime('%H:%M:%S')}] [Viewer3D.show_model] Finished successfully\n")
-        except Exception:
-            pass
-
-    def _add_boreholes(self, model, ve: float = 1.0, labels: bool = True):
-        if not hasattr(model, "project") or not model.project:
-            return
-        for bh in model.project:
-            if bh.x is None or bh.y is None:
+    def set_scene(self, kind, key="", visible=None, color=None, opacity=None, width=None):
+        """Show, hide or restyle one item of the scene; remembered when the scene is drawn again."""
+        st = self.scene_state.setdefault((kind, key), {})
+        for name, v in (("visible", visible), ("color", color), ("opacity", opacity), ("width", width)):
+            if v is not None:
+                st[name] = v
+        for a in self.actors.get((kind, key), []):
+            if visible is not None:
+                a.SetVisibility(bool(visible))
+            pr = getattr(a, "prop", None)
+            if pr is None:
                 continue
-            z_top = (bh.elevation or 0.0) * ve
-            z_bot = z_top - (bh.depth or 10.0) * ve
-            line = pv.Line((bh.x, bh.y, z_top), (bh.x, bh.y, z_bot))
-            tube = line.tube(radius=max(1.0, (bh.depth or 10.0) * 0.01))
-            self.bh_actors.append(self.plotter.add_mesh(tube, color="#F0A43A", name=f"bh_{bh.id}"))
-            if labels:
-                self.bh_labels.append(self.plotter.add_point_labels([(bh.x, bh.y, z_top + 2.0)], [bh.id], point_size=0, text_color=theme.TEXT))
-
-    def show_deviated_drillholes(self, survey_results: list[dict], ve: float = 1.0):
-        """Phase 3 GEOVIA Surpac: Renders 3D minimum curvature borehole traces."""
-        for s in survey_results:
-            bh_id = s.get("borehole_id", "BH")
-            coords = s.get("coordinates", [])
-            if len(coords) < 2:
-                continue
-            pts = np.array([[c[0], c[1], c[2] * ve] for c in coords])
-            poly = pv.PolyData(pts)
-            poly.lines = np.hstack([len(pts), np.arange(len(pts))])
-            tube = poly.tube(radius=1.5)
-            self.plotter.add_mesh(tube, color="#E67E22", name=f"deviated_{bh_id}")
-
-    def show_block_model(self, block_model, attribute: str = "grade", cutoff: float | None = None, ve: float = 1.0):
-        """Phase 4 GEOVIA Surpac: Renders 3D Grade Block Model."""
-        pts = []
-        vals = []
-        for blk in getattr(block_model, "blocks", []):
-            val = blk.attributes.get(attribute, 0.0)
-            if cutoff is not None and val < cutoff:
-                continue
-            pts.append([blk.x, blk.y, blk.z * ve])
-            vals.append(val)
-        if pts:
-            cloud = pv.PolyData(np.array(pts))
-            cloud[attribute] = np.array(vals)
-            self.plotter.add_mesh(cloud, scalars=attribute, cmap="viridis", point_size=8, render_points_as_spheres=True, name="block_model")
-            self.plotter.reset_camera()
-
-    def show_wireframe(self, dtm, color: str = "#00AAFF", opacity: float = 0.8, name: str = "wireframe"):
-        """Phase 3 GEOVIA Surpac: Renders Surpac .dtm wireframe."""
-        if hasattr(dtm, "vertices") and hasattr(dtm, "triangles"):
-            faces = np.hstack([np.full((len(dtm.triangles), 1), 3), dtm.triangles]).ravel()
-            mesh = pv.PolyData(np.array(dtm.vertices), faces)
-            self.plotter.add_mesh(mesh, color=color, opacity=opacity, name=name)
-
-    def set_view(self, name: str):
-        if name in VIEW_DIRS:
-            pos, up = VIEW_DIRS[name]
-            self.plotter.view_vector(pos, viewup=up)
+            if color is not None:
+                a.mapper.scalar_visibility = False
+                pr.color = color
+            if opacity is not None:
+                pr.opacity = float(opacity)
+            if width is not None and kind != "borehole":
+                pr.line_width = float(width)
+        self.plotter.render()
 
     def set_unit_visible(self, code: str, visible: bool):
-        actor = self.units.get(code)
-        if actor:
-            actor.SetVisibility(bool(visible))
+        self.scene_state.setdefault(("unit", code), {})["visible"] = bool(visible)
+        for (kind, key), acts in self.actors.items():
+            if kind == "unit" and str(key).split("#")[0] == str(code):
+                hz = self.scene_state.get(("horizon", int(str(key).split("#")[1])), {}) if "#" in str(key) else {}
+                for a in acts:
+                    a.SetVisibility(bool(visible) and hz.get("visible", True))
+        self.legend.set_visible_code(code, visible)
+        self._cap()
+        self.plotter.render()
+
+    def set_horizon_visible(self, k: int, visible: bool):
+        self.scene_state.setdefault(("horizon", int(k)), {})["visible"] = bool(visible)
+        for (kind, key), acts in self.actors.items():
+            if kind == "unit" and str(key).endswith(f"#{k}"):
+                unit = self.scene_state.get(("unit", str(key).split("#")[0]), {}).get("visible", True)
+                for a in acts:
+                    a.SetVisibility(bool(visible) and unit)
+        self.plotter.render()
+
+    def set_opacity(self, overall: float, per_unit: dict | None = None):
+        self.opacity = float(overall)
+        if per_unit is not None:
+            self.unit_opacity = dict(per_unit)
+        for (kind, key), acts in self.actors.items():
+            if kind == "unit":
+                for a in acts:
+                    a.prop.opacity = self.opacity * self.unit_opacity.get(str(key).split("#")[0], 1.0)
+        self.plotter.render()
+
+    def set_text_sizes(self, label: int | None = None, axis: int | None = None):
+        if label:
+            self.label_size = int(label)
+            self._labels()
+        if axis:
+            self.axis_size = int(axis)
+            self._axes()
+        self.plotter.render()
+
+    # -- the model -------------------------------------------------------------------------------
+
+    def show_model(self, model, solids, legend, ve: float = 1.0, boreholes=True, labels=True, boundary=True,
+                   opacity: float = 1.0, project=None, layer_state=None):
+        """Draw a lithology model: its solids, the drillholes and the study area."""
+        solids = list(solids.values()) if isinstance(solids, dict) else list(solids or [])
+        cam = self.plotter.camera_position if self.bounds is not None else None
+        old = (self.bounds.copy(), self.ve) if self.bounds is not None else None
+        self.clear()
+        self._model, self._legend = model, legend
+        self.project = project if project is not None else getattr(model, "project", None)
+        g = model.ground[np.isfinite(model.ground)] if model.ground is not None else np.array([model.z[-1]])
+        self.set_frame(model.x, model.y, [model.z[0], model.z[-1], float(g.max()) if len(g) else model.z[-1]], ve)
+        self.opacity = float(opacity)
+        for code, st in (layer_state or {}).items():
+            self.scene_state.setdefault(("unit", code), {})["visible"] = st.get("visible", True)
+            self.unit_opacity[code] = st.get("opacity", 1.0)
+        for s in solids:
+            self._add_solid(s, legend)
+        if boreholes and self.project is not None:
+            self.show_boreholes(self.project, legend, labels)
+        if boundary and getattr(model, "boundary", None) is not None:
+            self.show_boundary(model.boundary)
+        self._lights()
+        self._axes()
+        if cam is not None and old is not None and old[1] == self.ve and np.allclose(old[0], self.bounds):
+            self.plotter.camera_position = cam
+        else:
+            self.set_view("iso_sw", render=False)
+        self.plotter.render()
+
+    def _add_solid(self, s, legend):
+        lt = legend.get(s.code)
+        key = s.code if s.horizon is None else f"{s.code}#{s.horizon}"
+        color = render.enhance(lt.color, 1.35, 1.0) if self.look.get("vivid") else lt.color
+        mesh = solid_to_mesh(s, split=getattr(self._model, "kind", "") == "horizon")
+        mesh.points = self.world(mesh.points)
+        kw = dict(opacity=self.opacity * self.unit_opacity.get(s.code, 1.0), ambient=0.22, diffuse=0.85, specular=0.06,
+                  smooth_shading=bool(self.look.get("smooth", True)))
+        tex = self.look.get("texture", "none")
+        if tex in ("grain", "pattern") and mesh.n_cells:
+            tri = mesh.faces.reshape(-1, 4)[:, 1:]
+            P = mesh.points[tri].reshape(-1, 3)
+            N = np.asarray(mesh.point_data["Normals"])[tri].reshape(-1, 3)
+            flat = np.repeat(np.cross(P[1::3] - P[0::3], P[2::3] - P[0::3]), 3, axis=0)  # one side per triangle
+            m = pv.PolyData(P, np.column_stack([np.full(len(tri), 3), np.arange(len(P)).reshape(-1, 3)]).ravel())
+            m.point_data["Normals"] = N
+            m.point_data.active_normals_name = "Normals"
+            size = max(np.ptp(self.bounds[:2]), np.ptp(self.bounds[2:4]))
+            tile = size / (6.0 if tex == "grain" else 9.0)
+            m.active_texture_coordinates = render.triplanar_tcoords(P, flat, tile, tile)
+            img = (render.grain_texture(color, abs(hash(s.code)) % 1000) if tex == "grain"
+                   else render.pattern_texture(lt.code, lt.name, color, lt.pattern))
+            t = pv.Texture(np.ascontiguousarray(img[..., :3]))
+            t.repeat, t.interpolate = True, True
+            a = self._add("unit", key, m, texture=t, **kw)
+        else:
+            a = self._add("unit", key, mesh, color=color, **kw)
+        st = self.scene_state.get(("unit", s.code), {}).get("visible", True)
+        if s.horizon is not None:
+            st = st and self.scene_state.get(("horizon", int(s.horizon)), {}).get("visible", True)
+        a.SetVisibility(bool(st))
+        if self.look.get("edges"):
+            e = mesh.extract_feature_edges(35, boundary_edges=True, non_manifold_edges=False, manifold_edges=False)
+            if e.n_cells:
+                b = self._add("unit", key, e, color=render.darker(lt.color, 0.35), line_width=1.4, lighting=False)
+                b.SetVisibility(bool(st))
+
+    def _lights(self):
+        p = self.plotter
+        p.remove_all_lights()
+        if self.look.get("lights"):
+            p.add_light(pv.Light(position=(-1, -1.2, 2.2), focal_point=(0, 0, 0), intensity=0.85, light_type="camera light"))
+            p.add_light(pv.Light(position=(1.6, 0.4, 0.6), focal_point=(0, 0, 0), intensity=0.35, light_type="camera light"))
+            p.add_light(pv.Light(light_type="headlight", intensity=0.25))
+        else:
+            p.enable_lightkit()
+
+    def set_ssao(self, on: bool):
+        try:
+            (self.plotter.enable_ssao if on else self.plotter.disable_ssao)()
+        except Exception as e:  # noqa: BLE001 - depends on the graphics driver
+            self.message.emit(f"Ambient shadows are not available on this graphics card: {e}")
+        self.plotter.render()
+
+    # -- drillholes ------------------------------------------------------------------------------
+
+    def show_boreholes(self, project, legend, labels=True):
+        """Each hole along its surveyed path, coloured by the logged lithology."""
+        self.remove("borehole")
+        size = max(np.ptp(self.bounds[:2]), np.ptp(self.bounds[2:4]), 1.0)
+        base = self.scene_state.get(("borehole", "*"), {}).get("width", 1.0) * size / 260
+        self._tags = []
+        for bh in project:
+            if not (np.isfinite(bh.x) and np.isfinite(bh.y)) or bh.depth <= 0:
+                continue
+            parts, cols = [], []
+            li = bh.lithology.dropna(subset=["from", "to"])
+            iv = [(float(a), float(b), legend.get(c).color) for a, b, c in zip(li["from"], li["to"], li["code"])]
+            if not iv or iv[-1][1] < bh.depth - 0.01:
+                iv.append((iv[-1][1] if iv else 0.0, float(bh.depth), "#B0B4BA"))
+            sv = bh.survey_table()
+            z0 = bh.elevation if bh.has_elevation else self._ground_at(bh.x, bh.y)
+            stations = minimum_curvature(bh.x, bh.y, z0, sv)
+            bends = len(sv) and (sv["dip"] > -89.5).any()
+            for a, b, c in iv:
+                if b <= a:
+                    continue
+                n = 2 if not bends else max(2, int((b - a) / max(bh.depth / 40, 0.5)) + 1)
+                q = interpolate_path(stations, np.linspace(a, b, n))
+                tube = pv.lines_from_points(self.world(q)).tube(radius=base, n_sides=12)
+                parts.append(tube)
+                cols.append(np.tile((np.array(render.rgb(c)) * 255).astype(np.uint8), (tube.n_cells, 1)))
+            if not parts:
+                continue
+            m = parts[0].merge(parts[1:], merge_points=False) if len(parts) > 1 else parts[0]
+            m = m.extract_surface(algorithm=None) if not isinstance(m, pv.PolyData) else m
+            m.cell_data["rgb"] = np.vstack(cols)
+            self._add("borehole", bh.id, m, scalars="rgb", rgb=True, smooth_shading=False, ambient=0.3, show_scalar_bar=False)
+            self._tags.append((bh.id, self.world([[bh.x, bh.y, z0]])[0] + np.array([0, 0, base * 5])))
+        self._want_labels = bool(labels)
+        self._labels()
+
+    def _ground_at(self, x, y):
+        m = self._model
+        if m is None or m.ground is None:
+            return 0.0
+        v = m.ground[int(np.argmin(abs(m.y - y))), int(np.argmin(abs(m.x - x)))]
+        return float(v) if np.isfinite(v) else 0.0
+
+    def _labels(self):
+        self.plotter.remove_actor("borehole_labels", render=False)
+        tags = [t for t in getattr(self, "_tags", []) if self.scene_state.get(("borehole", t[0]), {}).get("visible", True)]
+        if not tags or not getattr(self, "_want_labels", True):
+            return
+        self.plotter.add_point_labels(np.array([t[1] for t in tags]), [t[0] for t in tags], name="borehole_labels",
+                                      point_size=0, font_size=self.label_size, text_color=self._ink(), shape=None,
+                                      always_visible=True, show_points=False, reset_camera=False, render=False)
+
+    def set_borehole_visible(self, bid, visible):
+        self.set_scene("borehole", bid, visible=visible)
+        self._labels()
+        self.plotter.render()
+
+    # -- surfaces and lines ----------------------------------------------------------------------
+
+    def _sheet(self, x, y, z):
+        X, Y = np.meshgrid(x, y)
+        ok = np.isfinite(z)
+        g = pv.StructuredGrid()
+        g.points = self.world(np.column_stack([X.ravel(), Y.ravel(), np.where(ok, z, self.bounds[4]).ravel()]))
+        g.dimensions = (len(x), len(y), 1)
+        g.point_data["elevation"] = np.where(ok, z, np.nan).ravel()
+        g.point_data["ok"] = ok.ravel().astype(np.uint8)
+        return g.threshold(0.5, scalars="ok", all_scalars=True).extract_surface(algorithm=None)
+
+    def show_surface(self, model, z, ve=None, color="lightblue", opacity=0.45, name="surface", label=""):
+        """A gridded surface on the model's nodes, such as the water table."""
+        self.remove(name)
+        s = self._sheet(model.x, model.y, np.where(model.inside, z, np.nan) if model.inside is not None else z)
+        if s.n_cells:
+            self._add(name, "", s, color=color, opacity=opacity, smooth_shading=True)
+        if label:
+            self.message.emit(f"{label}: added to the 3D view.")
+        self.plotter.render()
+
+    def show_terrain(self, dem, model=None, ve=None, crs=None):
+        from ..dem import sample_on_grid
+
+        self.remove("terrain")
+        b = self.bounds
+        nx = int(np.clip(np.ptp(b[:2]) / max(np.ptp(b[2:4]), 1) * 160, 60, 260))
+        x, y = np.linspace(b[0], b[1], nx), np.linspace(b[2], b[3], 160)
+        s = self._sheet(x, y, sample_on_grid(dem, x, y, crs))
+        if not s.n_cells:
+            self.message.emit("The DEM does not cover the model area: check the coordinate systems.")
+            return False
+        bar = self._scalar_bar("terrain", "DEM elevation (m)")
+        self._add("terrain", "", s, scalars="elevation", cmap="gist_earth", opacity=0.75, smooth_shading=True,
+                  scalar_bar_args=bar)
+        self.plotter.render()
+        return True
+
+    def show_boundary(self, boundary):
+        self.remove("boundary")
+        for r in boundary.rings:
+            q = np.vstack([r, r[:1]])
+            z = np.array([self._ground_at(*p) for p in q])
+            for zz in (z, np.full(len(q), self.bounds[4])):
+                self._add("boundary", "", pv.lines_from_points(self.world(np.column_stack([q, zz]))), color="#C0392B",
+                          line_width=2.5, lighting=False)
+
+    def show_constraints(self, constraints, ve=None):
+        self.remove("constraints")
+        for c in constraints.items:
+            z = np.array([self._ground_at(*p) for p in c.xy]) + 0.01 * np.ptp(self.bounds[4:])
+            P = self.world(np.column_stack([c.xy, z]))
+            col = CONSTRAINT_COLORS[c.kind]
+            if c.kind == "thickness" or len(P) < 2:
+                self._add("constraints", "", pv.PolyData(P), color=col, point_size=11, render_points_as_spheres=True)
+            else:
+                P = np.vstack([P, P[:1]]) if c.kind == "absent" else P
+                self._add("constraints", "", pv.lines_from_points(P), color=col, line_width=4, lighting=False)
+        self.plotter.render()
+
+    def show_pit(self, shell):
+        """The floor of an optimised pit."""
+        self.remove("pit")
+        dug = shell.mined.any(axis=0)
+        if not dug.any():
+            return
+        s = self._sheet(shell.x, shell.y, np.where(dug, shell.floor, shell.ground))
+        self._add("pit", "", s, color="#D8C3A5", opacity=1.0, smooth_shading=False, show_edges=False, ambient=0.25)
+        self.plotter.render()
+
+    # -- block values ----------------------------------------------------------------------------
+
+    def _blocks(self, x, y, z, cell, dz, values, keep):
+        """Outer faces of the kept blocks as a surface with the block values."""
+        ex = np.r_[x - cell / 2, x[-1] + cell / 2] - self.origin[0]
+        ey = np.r_[y - cell / 2, y[-1] + cell / 2] - self.origin[1]
+        ez = (np.r_[z - dz / 2, z[-1] + dz / 2] - self.origin[2]) * self.ve
+        g = pv.RectilinearGrid(ex, ey, ez)
+        g.cell_data["value"] = np.where(keep, values, np.nan).ravel()
+        ids = np.flatnonzero(keep.ravel())
+        return g.extract_cells(ids).extract_surface(algorithm=None) if len(ids) else None
+
+    def show_property(self, pm, ve=None, lo=None, hi=None, kind="property"):
+        """Voxels of a 3D property whose value lies between ``lo`` and ``hi``."""
+        v = pm.values
+        keep = np.isfinite(v) & (v >= (-np.inf if lo is None else lo)) & (v <= (np.inf if hi is None else hi))
+        m = pm.model
+        return self._show_blocks(kind, m.x, m.y, m.z, m.cell, m.dz, v, keep, f"{pm.parameter}" + (f" ({pm.unit})" if pm.unit else ""))
+
+    def show_grades(self, gm, element, cutoff=None, unit=""):
+        """Blocks of a grade model above a cut-off."""
+        v = gm.grades[element]
+        keep = gm.mask & np.isfinite(v) & (v >= (-np.inf if cutoff is None else cutoff))
+        return self._show_blocks("grade", gm.x, gm.y, gm.z, gm.cell, gm.dz, v, keep,
+                                 f"{element} ({unit})" if unit else element)
+
+    def _show_blocks(self, kind, x, y, z, cell, dz, v, keep, title):
+        for k in ("property", "grade"):
+            self.remove(k)
+        s = self._blocks(x, y, z, cell, dz, v, keep)
+        if s is None:
+            self.message.emit(f"{title}: no block lies in that range.")
             self.plotter.render()
+            return 0
+        a, b = np.nanpercentile(v[np.isfinite(v)], [2, 98])
+        for (kd, _), acts in self.actors.items():  # see the blocks through the units
+            if kd == "unit":
+                for act in acts:
+                    act.SetVisibility(False)
+        self._add(kind, "", s, scalars="value", cmap="turbo" if kind == "grade" else "viridis", clim=(a, b if b > a else a + 1),
+                  smooth_shading=False, ambient=0.3, scalar_bar_args=self._scalar_bar(kind, title), nan_opacity=0)
+        self.plotter.render()
+        return int(keep.sum())
+
+    def show_units(self, on: bool = True):
+        """Bring the units back after a block view."""
+        for (kind, key), acts in self.actors.items():
+            if kind == "unit":
+                code, _, hz = str(key).partition("#")
+                ok = on and self.scene_state.get(("unit", code), {}).get("visible", True) \
+                    and (not hz or self.scene_state.get(("horizon", int(hz)), {}).get("visible", True))
+                for a in acts:
+                    a.SetVisibility(bool(ok))
+        self.plotter.render()
+
+    # -- view ------------------------------------------------------------------------------------
+
+    def set_view(self, name: str, render: bool = True):
+        if name not in VIEW_DIRS:
+            return
+        pos, up = VIEW_DIRS[name]
+        self.plotter.view_vector(pos, viewup=up)
+        self.plotter.reset_camera(render=False)
+        self.plotter.camera.zoom(1.15)
+        if render:
+            self.plotter.render()
+
+    def _axes(self):
+        self.plotter.remove_bounds_axes()
+        if not self.show_axes_grid or self.bounds is None:
+            return
+        b = self.bounds
+        w = self.world([[b[0], b[2], b[4]], [b[1], b[3], b[5]]])
+        self.plotter.show_bounds(bounds=(w[0, 0], w[1, 0], w[0, 1], w[1, 1], w[0, 2], w[1, 2]), axes_ranges=list(b),
+                                 xtitle="Easting (m)", ytitle="Northing (m)", ztitle="Elevation (m)", grid="back",
+                                 location="outer", color=self._ink(), font_size=self.axis_size, fmt="%.0f", n_xlabels=4,
+                                 n_ylabels=4, n_zlabels=4, use_3d_text=False, render=False)
 
     def set_axes_grid(self, on: bool):
         self.show_axes_grid = bool(on)
-        if on:
-            self.plotter.show_grid()
-        else:
-            self.plotter.remove_bounds_axes()
+        self._axes()
         self.plotter.render()
 
     def enable_clip(self, normal: str = "x"):
-        self.plotter.add_clip_plane(normal=normal, assign_to_axis=normal)
+        """A plane to drag through the model; the cut face is coloured by the units it crosses."""
+        from vtkmodules.vtkCommonDataModel import vtkPlane
+
+        if self._clip is not None or self._model is None:
+            return
+        self._clip = vtkPlane()
+        self._clip.SetOrigin(0, 0, 0)
+        self._clip.SetNormal(1, 0, 0)
+        for (kind, _), acts in self.actors.items():
+            if kind in ("unit", "grade", "property"):
+                for a in acts:
+                    a.mapper.AddClippingPlane(self._clip)
+
+        def moved(n, o):
+            if self._clip is None:
+                return
+            self._clip.SetNormal(*n)
+            self._clip.SetOrigin(*o)
+            self._cap()
+
+        w = self.world([[self.bounds[0], self.bounds[2], self.bounds[4]], [self.bounds[1], self.bounds[3], self.bounds[5]]])
+        self.plotter.add_plane_widget(moved, normal=normal, origin=(0, 0, float(w[:, 2].mean())), factor=1.05,
+                                      bounds=(w[0, 0], w[1, 0], w[0, 1], w[1, 1], w[0, 2], w[1, 2]), color=theme.ACCENT,
+                                      outline_translation=False, origin_translation=False, implicit=True)
+        self._cap()
+        self.plotter.render()
+
+    def _cap(self):
+        """The cut face: units of the model sampled on the plane."""
+        self.remove("cut")
+        m = self._model
+        if self._clip is None or m is None or ("grade", "") in self.actors or ("property", "") in self.actors:
+            return
+        n, o = np.array(self._clip.GetNormal(), float), np.array(self._clip.GetOrigin(), float)
+        w = self.world([[self.bounds[0], self.bounds[2], self.bounds[4]], [self.bounds[1], self.bounds[3], self.bounds[5]]])
+        c = w.mean(axis=0)
+        c = c - n * np.dot(c - o, n)
+        size = float(np.linalg.norm(w[1] - w[0]))
+        res = 260
+        p = pv.Plane(center=c, direction=n, i_size=size, j_size=size, i_resolution=res, j_resolution=res)
+        q = p.cell_centers().points
+        i = np.round((q[:, 0] + self.origin[0] - m.x[0]) / m.cell).astype(int)
+        j = np.round((q[:, 1] + self.origin[1] - m.y[0]) / m.cell).astype(int)
+        k = np.round((q[:, 2] / self.ve + self.origin[2] - m.z[0]) / m.dz).astype(int)
+        ok = (i >= 0) & (i < len(m.x)) & (j >= 0) & (j < len(m.y)) & (k >= 0) & (k < len(m.z))
+        u = np.full(len(q), -1)
+        u[ok] = m.lith[k[ok], j[ok], i[ok]]
+        hidden = [a for a, code in enumerate(m.codes) if not self.scene_state.get(("unit", code), {}).get("visible", True)]
+        ids = np.flatnonzero((u >= 0) & ~np.isin(u, hidden))
+        if not len(ids):
+            return
+        s = p.extract_cells(ids).extract_surface(algorithm=None)
+        table = (np.array([render.rgb(self._legend.get(code).color) for code in m.codes]) * 255).astype(np.uint8)
+        s.cell_data["rgb"] = table[u[ids]]
+        self._add("cut", "", s, scalars="rgb", rgb=True, lighting=False, show_scalar_bar=False)
 
     def disable_clip(self):
-        self.plotter.clear_clip_planes()
+        if self._clip is None:
+            return
+        for acts in self.actors.values():
+            for a in acts:
+                a.mapper.RemoveAllClippingPlanes()
+        self._clip = None
+        self.remove("cut")
+        self.plotter.clear_plane_widgets()
+        self.plotter.render()
 
-    def screenshot(self, path: str):
-        self.plotter.screenshot(path)
+    def screenshot(self, path, width_mm: float | None = None, dpi: int = 300, text_pt: float | None = None,
+                   view: str | None = None):
+        """Save the scene. With ``width_mm`` the picture has exactly that width at ``dpi``."""
+        from PIL import Image
+
+        p = self.plotter
+        cam = p.camera_position
+        if view and view != "current":
+            self.set_view(view)
+        w, h = p.window_size
+        if not width_mm:
+            img = Image.fromarray(p.screenshot(return_img=True))
+        else:
+            px = int(round(width_mm / 25.4 * dpi))
+            scale = max(1, int(np.ceil(px / w)))
+            sizes = self.label_size, self.axis_size
+            if text_pt:  # points on paper to pixels of the window
+                f = text_pt / 72 * 25.4 / width_mm * w
+                self.set_text_sizes(label=max(6, round(f)), axis=max(6, round(f)))
+            img = Image.fromarray(p.screenshot(return_img=True, scale=scale))
+            if text_pt:
+                self.set_text_sizes(label=sizes[0], axis=sizes[1])
+            img = img.resize((px, int(round(px * h / w))), Image.LANCZOS)
+        if view and view != "current":
+            p.camera_position = cam
+            p.render()
+        path = Path(path)
+        img = img.convert("RGB")
+        kw = {"quality": 95} if path.suffix.lower() in (".jpg", ".jpeg") else (
+            {"compression": "tiff_lzw"} if path.suffix.lower() in (".tif", ".tiff") else {})
+        img.save(path, dpi=(dpi, dpi), **kw)
+        return img.size

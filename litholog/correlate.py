@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 
@@ -43,23 +44,22 @@ def units(bh, datum: str = "elevation") -> list[Unit]:
     elevations so holes are hung from a common ground surface.
     """
     base = bh.elevation if (datum == "elevation" and bh.has_elevation) else 0.0
+    li = bh.lithology
+    f, t = (pd.to_numeric(li[c], errors="coerce").to_numpy(float) for c in ("from", "to"))
+    ok = t > f
+    f, t, codes = f[ok], t[ok], li["code"].to_numpy()[ok]
+    if len(f) and getattr(bh, "is_deviated", False):  # drilled length to true vertical depth
+        z = bh.path(np.r_[0.0, f, t])[:, 2]
+        f, t = z[0] - z[1:len(f) + 1], z[0] - z[len(f) + 1:]
     out: list[Unit] = []
-    deviated = getattr(bh, "is_deviated", False)
-    if deviated:  # drilled length to true vertical depth
-        collar = float(bh.path([0.0])[0, 2])
-    for _, r in bh.lithology.iterrows():
-        f, t = r["from"], r["to"]
-        if pd.isna(f) or pd.isna(t) or t <= f:
+    for a, b, code in zip(f, t, codes):
+        if b <= a:
             continue
-        if deviated:
-            f, t = collar - bh.path([f, t])[:, 2]
-            if t <= f:
-                continue
-        top, bot = base - f, base - t
-        if out and out[-1].code == r["code"] and abs(out[-1].bot - top) < 1e-6:
+        top, bot = float(base - a), float(base - b)
+        if out and out[-1].code == code and abs(out[-1].bot - top) < 1e-6:
             out[-1].bot = bot
         else:
-            out.append(Unit(top, bot, r["code"]))
+            out.append(Unit(top, bot, code))
     return out
 
 

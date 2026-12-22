@@ -83,7 +83,7 @@ def predict(project, bid, method, interp=None, constraints=None):
         if method == "horizons_custom":
             return predict_log(rest, x, y, interp or "idw", constraints=constraints)
         return predict_log(rest, x, y, "kriging" if method.endswith("kriging") else "idw")
-    others = [(float(b.x), float(b.y), _log(b)) for b in rest if pd.notna(b.x) and _log(b)]
+    others = [(float(b.x), float(b.y), log) for b in rest if pd.notna(b.x) and (log := _log(b))]
     if method == "nearest":
         return min(others, key=lambda o: np.hypot(o[0] - x, o[1] - y))[2]
     return _voxel_log(others, x, y)

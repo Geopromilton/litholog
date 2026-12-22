@@ -2,17 +2,15 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFileDialog,
     QFormLayout,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -24,6 +22,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from types import SimpleNamespace
+
+from ..patterns import PATTERNS
 from . import theme
 
 
@@ -61,21 +62,24 @@ class LegendBar(QWidget):
         self.show_volumes = True
         self.subtitle = ""
         self._hits = []
+        self.enabled_bar = True
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
         self.hide()
 
     def set_items(self, items: list, subtitle: str = ""):
-        self.items = list(items)
+        self.items = [SimpleNamespace(**it) if isinstance(it, dict) else it for it in items]
         self.subtitle = subtitle
         if self.items:
-            self.show()
+            self.setVisible(self.enabled_bar)
+            self.setFixedHeight(12 + 26 * min(4, self._rows(max(self.width(), 400))))
         else:
             self.hide()
         self.updateGeometry()
         self.update()
 
     def set_enabled_bar(self, on: bool):
+        self.enabled_bar = bool(on)
         self.setVisible(bool(on) and bool(self.items))
 
     def set_visible_code(self, code: str, visible: bool):
@@ -87,7 +91,23 @@ class LegendBar(QWidget):
     def _label(self, it) -> str:
         code = getattr(it, "code", "")
         name = getattr(it, "name", code)
-        return f"{name} ({code})" if name and name != code else code
+        text = f"{name} ({code})" if name and name != code else code
+        vol = getattr(it, "volume", None)
+        return text + (f"  {vol:,.1f} MCM" if self.show_volumes and vol else "")
+
+    def _rows(self, width: int) -> int:
+        """Rows the items need at this width."""
+        fm, x, n = QFontMetrics(self.font()), 12, 1
+        for it in self.items:
+            w = 42 + fm.horizontalAdvance(self._label(it))
+            if x + w > width - 12 and x > 12:
+                x, n = 12, n + 1
+            x += w
+        return n
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.setFixedHeight(12 + 26 * min(4, self._rows(self.width())))
 
     def sizeHint(self) -> QSize:
         return QSize(400, 38)
@@ -119,11 +139,11 @@ class LegendBar(QWidget):
             text_w = fm.horizontalAdvance(lbl)
             item_w = box_w + 6 + text_w + 16
 
-            if x + item_w > self.width() - 12:
-                break
+            if x + item_w > self.width() - 12 and x > 12:
+                x, y = 12, y + 26
 
             rect = QRectF(x, y, box_w, box_h)
-            p.fillRect(rect, QColor(color) if vis else QColor(theme.PANEL_DIM))
+            p.fillRect(rect, QColor(color) if vis else QColor(theme.PANEL_2))
             p.setPen(QColor(theme.BORDER if not vis else theme.TEXT))
             p.drawRect(rect)
 
@@ -150,7 +170,8 @@ class LegendBar(QWidget):
     def mouseDoubleClickEvent(self, e):
         hit = self._code_at(e.position().toPoint())
         if hit:
-            code, _ = hit
+            code, vis = hit
+            self._toggle(code, not vis)  # the first click of the pair switched it
             self.edit_requested.emit(code)
 
     def contextMenuEvent(self, e):
@@ -179,98 +200,133 @@ class LegendBar(QWidget):
 
 
 class LayerPropertiesDialog(QDialog):
-    def __init__(self, legend=None, codes=None, state=None, current=None, volumes=None, parent=None):
+    """Name, colour, print pattern, visibility and opacity of each unit; ``applied`` carries the edits."""
+
+    applied = Signal(dict)
+
+    def __init__(self, legend, codes, state=None, current=None, volumes=None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Layer Properties")
-        self.resize(720, 480)
-        self.legend = list(legend or [])
-        self.codes = list(codes or [])
+        self.setWindowTitle("Layer properties")
+        self.resize(720, 460)
         self.volumes = dict(volumes or {})
+        state = state or {}
         self.edits = {}
-        self.loaded_legend = None
+        for c in dict.fromkeys(codes):
+            lt, st = legend.get(c), state.get(c, {})
+            self.edits[c] = {"name": lt.name, "color": lt.color, "pattern": lt.pattern,
+                             "visible": st.get("visible", True), "opacity": st.get("opacity", 1.0)}
+        self._row = None
 
         h = QHBoxLayout(self)
         self.list = QListWidget()
-        self.list.setMinimumWidth(220)
+        self.list.setMinimumWidth(240)
         h.addWidget(self.list)
-
         right = QVBoxLayout()
         form = QFormLayout()
-
         self.code_lbl = QLabel()
         self.name_edit = QLineEdit()
-        self.color_btn = QPushButton("Choose Color...")
+        self.color_btn = QPushButton()
         self.color_btn.clicked.connect(self._pick_color)
         self.pattern_combo = QComboBox()
-        self.pattern_combo.setEditable(False)
-        self.pattern_combo.addItems([
-            "default", "sand", "clay", "gravel", "silt", "limestone",
-            "shale", "sandstone", "granite", "basalt", "breccia"
-        ])
-        self.visible_chk = QCheckBox("Visible in 3D Scene")
+        self.pattern_combo.addItems(sorted(PATTERNS))
+        self.preview = QLabel()
+        self.visible_chk = QCheckBox("Show in the 3D view")
         self.opacity_slider = QSlider(Qt.Horizontal)
         self.opacity_slider.setRange(0, 100)
-        self.opacity_slider.setValue(100)
-        self.vol_lbl = QLabel("N/A")
-
-        form.addRow("Code:", self.code_lbl)
-        form.addRow("Name:", self.name_edit)
-        form.addRow("Color:", self.color_btn)
-        form.addRow("Pattern:", self.pattern_combo)
-        form.addRow("Visibility:", self.visible_chk)
-        form.addRow("Opacity (%):", self.opacity_slider)
-        form.addRow("Volume / Area:", self.vol_lbl)
+        self.vol_lbl = QLabel()
+        for label, w in (("Code:", self.code_lbl), ("Name:", self.name_edit), ("Colour:", self.color_btn),
+                         ("Pattern on logs:", self.pattern_combo), ("", self.preview), ("", self.visible_chk),
+                         ("Opacity:", self.opacity_slider), ("Volume:", self.vol_lbl)):
+            form.addRow(label, w)
         right.addLayout(form)
-
-        # Buttons
+        right.addStretch()
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel | QDialogButtonBox.Apply)
-        btns.accepted.connect(self.accept)
+        btns.accepted.connect(self._ok)
         btns.rejected.connect(self.reject)
+        self.apply_btn = btns.button(QDialogButtonBox.Apply)
+        self.apply_btn.clicked.connect(lambda: self.applied.emit(self.rows()))
         right.addWidget(btns)
         h.addLayout(right)
 
-        # Fill list
-        for it in self.legend:
-            code = getattr(it, "code", "")
-            item = QListWidgetItem(f"{getattr(it, 'name', code)} ({code})")
-            item.setData(Qt.UserRole, code)
-            self.list.addItem(item)
-            self.edits[code] = {
-                "name": getattr(it, "name", code),
-                "color": getattr(it, "color", "#888888"),
-                "pattern": getattr(it, "pattern", "default"),
-                "visible": getattr(it, "visible", True),
-                "opacity": 1.0,
-            }
-
+        for c, d in self.edits.items():
+            it = QListWidgetItem(self._swatch(d["color"]), f"{d['name']} ({c})")
+            it.setData(Qt.UserRole, c)
+            self.list.addItem(it)
         self.list.currentRowChanged.connect(self._show)
-        if self.list.count() > 0:
-            self.list.setCurrentRow(0)
+        self.pattern_combo.currentTextChanged.connect(self._pattern)
+        keys = list(self.edits)
+        if keys:
+            self.list.setCurrentRow(keys.index(current) if current in self.edits else 0)
+
+    @staticmethod
+    def _swatch(color):
+        pm = QPixmap(16, 16)
+        pm.fill(QColor(color))
+        return pm
+
+    def _code(self):
+        return None if self._row is None else self.list.item(self._row).data(Qt.UserRole)
+
+    def _keep(self):
+        """Store what the form says for the unit on show."""
+        c = self._code()
+        if c is None:
+            return
+        self.edits[c].update(name=self.name_edit.text().strip() or c, pattern=self.pattern_combo.currentText(),
+                             visible=self.visible_chk.isChecked(), opacity=self.opacity_slider.value() / 100.0)
+        self.list.item(self._row).setText(f"{self.edits[c]['name']} ({c})")
 
     def _show(self, row: int):
-        item = self.list.item(row)
-        if not item:
+        self._keep()
+        self._row = None
+        if row < 0:
             return
-        code = item.data(Qt.UserRole)
-        data = self.edits.get(code, {})
-        self.code_lbl.setText(code)
-        self.name_edit.setText(data.get("name", code))
-        self.color_btn.setStyleSheet(f"background-color: {data.get('color', '#888888')};")
-        self.visible_chk.setChecked(data.get("visible", True))
-        self.opacity_slider.setValue(int(data.get("opacity", 1.0) * 100))
-        vol = self.volumes.get(code, "N/A")
-        self.vol_lbl.setText(str(vol))
+        c = self.list.item(row).data(Qt.UserRole)
+        d = self.edits[c]
+        self.code_lbl.setText(c)
+        self.name_edit.setText(d["name"])
+        if self.pattern_combo.findText(d["pattern"]) < 0:
+            self.pattern_combo.addItem(d["pattern"])
+        self.pattern_combo.setCurrentText(d["pattern"])
+        self.visible_chk.setChecked(bool(d["visible"]))
+        self.opacity_slider.setValue(round(d["opacity"] * 100))
+        v = self.volumes.get(c)
+        self.vol_lbl.setText(f"{v:,.2f} million m3" if v is not None else "no model built")
+        self._row = row
+        self._paint()
+
+    def _paint(self):
+        from ..patterns import LithType
+
+        c = self._code()
+        if c is None:
+            return
+        d = self.edits[c]
+        ink = "#1B1F26" if QColor(d["color"]).lightnessF() > 0.55 else "#FFFFFF"
+        self.color_btn.setText(d["color"].upper())
+        self.color_btn.setStyleSheet(f"background: {d['color']}; color: {ink};")
+        self.preview.setPixmap(pattern_preview(LithType(c, d["name"], d["color"], d["pattern"]), 220, 60))
+        self.list.item(self._row).setIcon(self._swatch(d["color"]))
+
+    def _pattern(self, text):
+        if self._code() is not None:
+            self.edits[self._code()]["pattern"] = text
+            self._paint()
 
     def _pick_color(self):
-        item = self.list.currentItem()
-        if not item:
+        c = self._code()
+        if c is None:
             return
-        code = item.data(Qt.UserRole)
-        cur = self.edits[code].get("color", "#888888")
-        col = QColorDialog.getColor(QColor(cur), self, "Select Layer Color")
+        col = QColorDialog.getColor(QColor(self.edits[c]["color"]), self, "Colour of the unit")
         if col.isValid():
-            self.edits[code]["color"] = col.name()
-            self.color_btn.setStyleSheet(f"background-color: {col.name()};")
+            self.edits[c]["color"] = col.name()
+            self._paint()
+
+    def _ok(self):
+        self.applied.emit(self.rows())
+        self.accept()
 
     def rows(self) -> dict:
-        return self.edits
+        """{code: {name, color, pattern, visible, opacity}}"""
+        self._keep()
+        return {c: dict(d) for c, d in self.edits.items()}

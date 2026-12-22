@@ -167,14 +167,11 @@ class ChemDoc(QWidget):
             return
         self.table.hide()
         self.fig.show()
-        old = self.fig.figure
         try:
             fig = self.make_figure()
         except ValueError as e:
             fig = cp._message(str(e), name)
         self.fig.set_figure(fig)
-        if old is not None:
-            plt.close(old)
 
     def _fill(self, df):
         df = df.dropna(axis=1, how="all")

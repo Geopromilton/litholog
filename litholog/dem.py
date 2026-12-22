@@ -178,13 +178,41 @@ def _load_ascii(path=None):
     return DEM(z, x0, y0, cs, cs, crs, path.stem)
 
 
+def _float_predictor(tf, page):
+    """Pixels of a deflate-compressed TIFF with the floating-point predictor, as the Copernicus tiles use.
+
+    tifffile needs a large extra package for these; undoing the predictor takes a few lines: each row holds
+    the bytes of its numbers most significant first, plane by plane, as differences."""
+    import zlib
+
+    if int(page.compression) not in (8, 32946):
+        return page.asarray()
+    size = page.dtype.itemsize
+    H, W = page.imagelength, page.imagewidth
+    th, tw = (page.tilelength, page.tilewidth) if page.is_tiled else (page.rowsperstrip, W)
+    out = np.full((H, W), np.nan)
+    across = -(-W // tw)
+    for n, (offset, count) in enumerate(zip(page.dataoffsets, page.databytecounts)):
+        if not count:
+            continue
+        tf.filehandle.seek(offset)
+        raw = np.frombuffer(zlib.decompress(tf.filehandle.read(count)), np.uint8)
+        rows = raw.reshape(-1, size, tw).reshape(-1, size * tw)
+        rows = np.cumsum(rows, axis=1, dtype=np.uint8).reshape(-1, size, tw)
+        v = np.ascontiguousarray(rows.transpose(0, 2, 1)).view(f">f{size}")[..., 0]
+        r, c = n // across * th, n % across * tw
+        part = v[:H - r, :W - c]
+        out[r:r + part.shape[0], c:c + part.shape[1]] = part
+    return out
+
+
 def _load_geotiff(path=None):
     import tifffile
     from pyproj import CRS
 
     with tifffile.TiffFile(path) as tf:
         page = tf.pages[0]
-        z = page.asarray().astype(float)
+        z = (_float_predictor(tf, page) if int(page.predictor) == 3 else page.asarray()).astype(float)
         if z.ndim == 3:
             z = z[..., 0]
         tags = {t.code: t.value for t in page.tags.values()}
@@ -267,10 +295,16 @@ def sample_on_grid(dem, gx, gy=None, crs=None):
     if gy is None:
         gx, gy = gx.x, gx.y
     X, Y = np.meshgrid(gx, gy)
+    return sample(dem, X.ravel(), Y.ravel(), _crs_of(dem, X, Y, crs)).reshape(X.shape)
+
+
+def _crs_of(dem, xs, ys, crs=None):
+    """System of the points: as given, else UTM for metric points on a latitude/longitude DEM."""
     crs = crs or MODEL_CRS["crs"]
-    if crs is None and dem.crs is not None and dem.crs.is_geographic and max(np.abs(X).max(), np.abs(Y).max()) > 360:
-        crs = _utm_of(dem)  # metric boreholes on a latitude/longitude DEM
-    return sample(dem, X.ravel(), Y.ravel(), crs).reshape(X.shape)
+    if not crs and dem.crs is not None and dem.crs.is_geographic and np.size(xs) \
+            and max(np.nanmax(np.abs(xs)), np.nanmax(np.abs(ys))) > 360:
+        crs = _utm_of(dem)
+    return crs or None
 
 
 def rectify_collars(project, dem, crs=None, replace: bool = False):
@@ -279,7 +313,8 @@ def rectify_collars(project, dem, crs=None, replace: bool = False):
     b = project.boreholes
     ok = b["x"].notna() & b["y"].notna()
     z = np.full(len(b), np.nan)
-    z[ok.to_numpy()] = sample(dem, b.loc[ok, "x"], b.loc[ok, "y"], crs or MODEL_CRS["crs"])
+    z[ok.to_numpy()] = sample(dem, b.loc[ok, "x"], b.loc[ok, "y"],
+                                 _crs_of(dem, b.loc[ok, "x"], b.loc[ok, "y"], crs))
     rep = pd.DataFrame({
         "borehole_id": b["borehole_id"],
         "collar": b["elevation"],

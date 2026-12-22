@@ -82,8 +82,10 @@ class Ribbon(QWidget):
             b.setCheckable(bool(checkable))
             b.setMinimumWidth(64)
             b.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
-            if cb:
-                b.clicked.connect(cb)
+            if cb and checkable:
+                b.clicked.connect(lambda on, f=cb: f(on))
+            elif cb:
+                b.clicked.connect(lambda _=False, f=cb: f())
             row.addWidget(b)
             self.buttons[key] = b
             self._icons[key] = icon_name
@@ -133,6 +135,10 @@ class FigureDoc(QWidget):
 
         if self.toolbar is not None:
             self.toolbar.setParent(None)
+        if self.figure is not None and self.figure is not fig:
+            import matplotlib.pyplot as plt
+
+            plt.close(self.figure)
 
         self.figure = fig
         self.canvas = FigureCanvasQTAgg(fig)
