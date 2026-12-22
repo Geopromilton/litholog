@@ -317,27 +317,27 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         self._doc_icons = {
             "3D Model": "mdi6.cube-outline",
             "Strip Log": "mdi6.format-list-text",
-            "Wells & Survey": "mdi6.pipe",
+            "Wells and Survey": "mdi6.pipe",
             "Cross-Section": "mdi6.chart-timeline-variant",
             "Fence": "mdi6.fence",
             "Map": "mdi6.map-outline",
             "Chemistry": "mdi6.flask-round-bottom-outline",
             "Fractures": "mdi6.compass-outline",
             "Validation": "mdi6.check-decagram",
-            "Mining & Resources": "mdi6.chart-areaspline",
+            "Mining": "mdi6.chart-areaspline",
         }
         
         for name, w in [
             ("3D Model", self.viewer),
             ("Strip Log", self.doc_log),
-            ("Wells & Survey", self.doc_well),
+            ("Wells and Survey", self.doc_well),
             ("Cross-Section", self.doc_sec),
             ("Fence", self.doc_fence),
             ("Map", self.doc_map),
             ("Chemistry", self.doc_chem),
             ("Fractures", self.doc_fract),
             ("Validation", self.doc_valid),
-            ("Mining & Resources", self.doc_mining),
+            ("Mining", self.doc_mining),
         ]:
             ic = theme.icon(self._doc_icons.get(name, "mdi6.file-outline"), color=theme.TEXT_DIM)
             self.docs.addTab(w, ic, name)
@@ -1099,6 +1099,10 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         if self.grades is not None:
             g_it = QTreeWidgetItem(root, [f"Block model ({int(self.grades.mask.sum()):,} blocks)"])
             g_it.setIcon(0, theme.icon("mdi6.cube-unfolded", color=theme.ACCENT))
+        if self.pit is not None and self.pit.mined.any():
+            p_it = QTreeWidgetItem(root, ["Ultimate pit"])
+            p_it.setIcon(0, theme.icon("mdi6.stairs-down", color=theme.ACCENT))
+            checkable(p_it, ("scene", "pit"), "pit", "")
         root.setExpanded(True)
         bh.setExpanded(len(self.project.ids) <= 40)
         lg.setExpanded(True)
@@ -1197,7 +1201,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         interp = dlg.value()
         self.p_grid.setCurrentIndex(max(0, self.p_grid.findData(interp.method)))
         self.interp = interp
-        self.log(f"Borehole influence: {interp.label}.")
+        self.log(f"Borehole influence: {interp.label()}.")
         self.build_model()
 
     def build_model(self, *_, after=None):
@@ -1241,7 +1245,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         def done(m):
             self._set_model(m)
             self.log(f"3D model: {len(m.codes)} units, cells of {m.cell:g} x {m.cell:g} x {m.dz:g} m"
-                     + (f", {len(m.horizons)} horizons, {grid.label}" if method == "horizons" else ", voxel") + ".")
+                     + (f", {len(m.horizons)} horizons, {grid.label()}" if method == "horizons" else ", voxel") + ".")
             if self._dem_report:
                 n, mean, worst = self._dem_report
                 self.log(f"  collars less DEM: {mean:+.1f} m on average, {worst:.1f} m at most, {n} holes"
@@ -1418,6 +1422,8 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         theme.apply(QApplication.instance(), mode)
         theme.save_mode(mode)
         self.ribbon.refresh_icons()
+        self.p_influence.setIcon(theme.icon("mdi6.tune-variant"))
+        self.p_cons.setIcon(theme.icon("mdi6.vector-polyline-edit"))
         for k in range(self.docs.count()):
             self.docs.setTabIcon(k, theme.icon(self._doc_icons[self.docs.tabText(k)], color=theme.TEXT_DIM))
             w = self.docs.widget(k)

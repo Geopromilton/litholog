@@ -74,7 +74,7 @@ class MiningTools:
                 self.log(f"  {e}: blocks {m['block_mean']:.3g}, declustered composites {m['declustered_mean']:.3g}")
                 vg = (gm.settings.get("variograms") or {}).get(e)
                 if vg is not None:
-                    self.log(f"  {e} variogram: {vg.label()}. Check it under Mining & Resources, Variogram.")
+                    self.log(f"  {e} variogram: {vg.label()}. Check it under Mining, Variogram.")
         self.run("Estimating the block model", work, done)
 
     def show_grades_3d(self, element, cutoff=None):
@@ -159,6 +159,9 @@ class MiningTools:
             self.docs.setCurrentWidget(self.doc_mining)
             if self.viewer.bounds is not None:
                 self.viewer.show_pit(shell)
+                if self.p_opacity.value() > 40 and shell.mined.any():
+                    self.p_opacity.setValue(40)      # the pit lies inside the units
+                self._refresh_tree()
             if not shell.mined.any():
                 self.log("Ultimate pit: no block pays at these prices and costs.")
             else:

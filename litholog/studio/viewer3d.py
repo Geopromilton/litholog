@@ -51,9 +51,18 @@ def solid_to_mesh(solid, split: bool = False):
     return mesh.compute_normals(split_vertices=split, feature_angle=45, auto_orient_normals=True)
 
 
+def _round_limits(lo, hi, target):
+    """((low, high), number of labels): limits widened to round numbers, so that the labels are round too."""
+    raw = max(hi - lo, 1e-6) / target
+    p = 10.0 ** np.floor(np.log10(raw))
+    step = next(q * p for q in (1, 2, 2.5, 5, 10) if q * p >= raw * 0.999)
+    a, b = np.floor(lo / step + 1e-9) * step, np.ceil(hi / step - 1e-9) * step
+    return (a, b), int(round((b - a) / step)) + 1
+
+
 def _bar(title):
     return dict(title=title, vertical=True, position_x=0.90, position_y=0.22, height=0.5, width=0.045,
-                title_font_size=14, label_font_size=12, color=theme.TEXT, fmt="%.4g")
+                title_font_size=14, label_font_size=12, n_labels=5, fmt="%.3g")
 
 
 class Viewer3D(QWidget):
@@ -187,6 +196,7 @@ class Viewer3D(QWidget):
             pass
 
     def _scalar_bar(self, kind, title):
+        title += "\n"         # room between the title and the highest label
         for t in list(self._bars):  # one bar at a time: they share the place
             self._drop_bar(t)
         self._bars.add(f"{kind}:{title}")
@@ -463,7 +473,10 @@ class Viewer3D(QWidget):
         dug = shell.mined.any(axis=0)
         if not dug.any():
             return
-        s = self._sheet(shell.x, shell.y, np.where(dug, shell.floor, shell.ground))
+        from scipy.ndimage import binary_dilation
+
+        rim = binary_dilation(dug, np.ones((3, 3), bool))
+        s = self._sheet(shell.x, shell.y, np.where(dug, shell.floor, np.where(rim, shell.ground, np.nan)))
         self._add("pit", "", s, color="#D8C3A5", opacity=1.0, smooth_shading=False, show_edges=False, ambient=0.25)
         self.plotter.render()
 
@@ -501,7 +514,7 @@ class Viewer3D(QWidget):
             self.message.emit(f"{title}: no block lies in that range.")
             self.plotter.render()
             return 0
-        a, b = np.nanpercentile(v[np.isfinite(v)], [2, 98])
+        a, b = np.percentile(v[keep], [2, 98])
         for (kd, _), acts in self.actors.items():  # see the blocks through the units
             if kd == "unit":
                 for act in acts:
@@ -530,7 +543,7 @@ class Viewer3D(QWidget):
         pos, up = VIEW_DIRS[name]
         self.plotter.view_vector(pos, viewup=up)
         self.plotter.reset_camera(render=False)
-        self.plotter.camera.zoom(1.15)
+        self.plotter.camera.zoom(1.2)
         if render:
             self.plotter.render()
 
@@ -538,12 +551,13 @@ class Viewer3D(QWidget):
         self.plotter.remove_bounds_axes()
         if not self.show_axes_grid or self.bounds is None:
             return
-        b = self.bounds
+        lims, counts = zip(*(_round_limits(*self.bounds[k:k + 2], n) for k, n in ((0, 5), (2, 5), (4, 3))))
+        b = np.ravel(lims)
         w = self.world([[b[0], b[2], b[4]], [b[1], b[3], b[5]]])
         self.plotter.show_bounds(bounds=(w[0, 0], w[1, 0], w[0, 1], w[1, 1], w[0, 2], w[1, 2]), axes_ranges=list(b),
                                  xtitle="Easting (m)", ytitle="Northing (m)", ztitle="Elevation (m)", grid="back",
-                                 location="outer", color=self._ink(), font_size=self.axis_size, fmt="%.0f", n_xlabels=4,
-                                 n_ylabels=4, n_zlabels=4, use_3d_text=False, render=False)
+                                 location="outer", color=self._ink(), font_size=self.axis_size, fmt="%.0f",
+                                 n_xlabels=counts[0], n_ylabels=counts[1], n_zlabels=counts[2], use_3d_text=False, render=False)
 
     def set_axes_grid(self, on: bool):
         self.show_axes_grid = bool(on)
@@ -618,35 +632,67 @@ class Viewer3D(QWidget):
         self.plotter.clear_plane_widgets()
         self.plotter.render()
 
-    def screenshot(self, path, width_mm: float | None = None, dpi: int = 300, text_pt: float | None = None,
-                   view: str | None = None):
-        """Save the scene. With ``width_mm`` the picture has exactly that width at ``dpi``."""
+    def screenshot(self, path, width_mm: float | None = None, dpi: int = 300, text_pt: float = 9, view: str | None = None):
+        """Save the scene. With ``width_mm`` the picture has exactly that width at ``dpi`` and labels of ``text_pt``."""
         from PIL import Image
 
-        p = self.plotter
-        cam = p.camera_position
-        if view and view != "current":
-            self.set_view(view)
-        w, h = p.window_size
-        if not width_mm:
-            img = Image.fromarray(p.screenshot(return_img=True))
-        else:
+        if width_mm:
             px = int(round(width_mm / 25.4 * dpi))
-            scale = max(1, int(np.ceil(px / w)))
-            sizes = self.label_size, self.axis_size
-            if text_pt:  # points on paper to pixels of the window
-                f = text_pt / 72 * 25.4 / width_mm * w
-                self.set_text_sizes(label=max(6, round(f)), axis=max(6, round(f)))
-            img = Image.fromarray(p.screenshot(return_img=True, scale=scale))
-            if text_pt:
-                self.set_text_sizes(label=sizes[0], axis=sizes[1])
-            img = img.resize((px, int(round(px * h / w))), Image.LANCZOS)
-        if view and view != "current":
-            p.camera_position = cam
-            p.render()
+            shown = min(px, 8000)          # larger than most graphics cards can draw: enlarged afterwards
+            img = Image.fromarray(self._render(shown, text_pt / 72 * dpi * shown / px, view))
+            if shown != px:
+                img = img.resize((px, round(px * img.height / img.width)), Image.LANCZOS)
+        else:
+            img = Image.fromarray(self.plotter.screenshot(return_img=True))
         path = Path(path)
         img = img.convert("RGB")
-        kw = {"quality": 95} if path.suffix.lower() in (".jpg", ".jpeg") else (
-            {"compression": "tiff_lzw"} if path.suffix.lower() in (".tif", ".tiff") else {})
+        ext = path.suffix.lower()
+        kw = {"quality": 95} if ext in (".jpg", ".jpeg") else {"compression": "tiff_lzw"} if ext in (".tif", ".tiff") else {}
         img.save(path, dpi=(dpi, dpi), **kw)
         return img.size
+
+    def _render(self, width: int, text_px: float, view: str | None = None):
+        """The scene drawn again off screen, ``width`` pixels wide, with text and lines to match."""
+        screen, sizes = self.plotter, (self.label_size, self.axis_size)
+        w, h = screen.window_size
+        k = width / w
+        big = pv.Plotter(off_screen=True, window_size=(width, max(1, round(h * k))), lighting="none")
+        try:
+            self.plotter, self.label_size, self.axis_size = big, max(6, round(text_px)), max(6, round(text_px * 0.75))
+            try:
+                big.enable_anti_aliasing("msaa", multi_samples=4)
+            except Exception:  # noqa: BLE001 - some drivers have none
+                pass
+            self.apply_theme(render=False)
+            self._lights()
+            bars = {t.split(":", 1)[0]: t.split(":", 1)[1] for t in self._bars}
+            for (kind, _), acts in self.actors.items():
+                for a in acts:
+                    if not a.GetVisibility():
+                        continue
+                    m = pv.DataSetMapper()
+                    m.ShallowCopy(a.mapper)
+                    m.dataset = a.mapper.dataset
+                    b = pv.Actor(mapper=m, prop=a.prop.copy())
+                    b.prop.line_width, b.prop.point_size = a.prop.line_width * k, a.prop.point_size * k
+                    if a.texture is not None:
+                        t = pv.Texture(a.texture.to_array())
+                        t.repeat, t.interpolate = True, True
+                        b.texture = t
+                    big.add_actor(b, reset_camera=False, render=False)
+                    if kind in bars:
+                        big.add_scalar_bar(mapper=m, **dict(_bar(bars[kind]), color=self._ink(), title_font_size=round(text_px),
+                                                            label_font_size=round(text_px * 0.9)))
+            self._axes()
+            self._labels()
+            if view and view != "current":
+                self.set_view(view, render=False)
+            else:
+                big.camera_position = screen.camera_position
+                big.camera.view_angle = screen.camera.view_angle
+                big.camera.parallel_projection = screen.camera.parallel_projection
+                big.renderer.ResetCameraClippingRange()
+            return big.screenshot(return_img=True)
+        finally:
+            self.plotter, (self.label_size, self.axis_size) = screen, sizes
+            big.close()

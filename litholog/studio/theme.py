@@ -120,6 +120,7 @@ QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QGroupBox {{ border: 1px solid {BORDER}; border-radius: 8px; margin-top: 14px; padding: 10px 8px 8px 8px;
              background: {PANEL}; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {ACCENT}; font-weight: 600; }}
+QLabel, QCheckBox, QRadioButton {{ background: transparent; }}
 QLabel#Dim {{ color: {TEXT_DIM}; }}
 QLabel#H1 {{ font-size: 15pt; font-weight: 700; }}
 QProgressBar {{ background: {PANEL_2}; border: 1px solid {BORDER}; border-radius: 5px; text-align: center;

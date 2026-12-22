@@ -67,6 +67,35 @@ PATTERNS = (
 )
 
 
+# Rock and soil names people write in the Pattern column, and the pattern each stands for.
+PATTERN_NAMES = {
+    "sand": "dots", "fine sand": "fine_dots", "silt": "fine_dots+dashes", "clay": "dashes", "gravel": "circles",
+    "boulders": "blobs", "conglomerate": "blobs+fine_dots", "breccia": "vees+fine_dots", "soil": "roots+fine_dots",
+    "topsoil": "roots+fine_dots", "alluvium": "dots+circles", "fill": "xmarks", "laterite": "blobs",
+    "weathered": "waves+diag", "saprolite": "waves+diag", "sandstone": "dots+hlines", "siltstone": "fine_dots+hlines",
+    "shale": "hlines", "mudstone": "hlines", "claystone": "hlines", "limestone": "brick", "dolomite": "brick+diag",
+    "marl": "brick+dashes", "chalk": "brick", "coal": "bands", "gypsum": "backdiag", "salt": "xmarks",
+    "granite": "crosses", "granodiorite": "crosses", "diorite": "xmarks", "gabbro": "xmarks", "dolerite": "xmarks",
+    "charnockite": "crosses+waves", "basalt": "vees", "andesite": "vees", "rhyolite": "vees", "tuff": "vees+fine_dots",
+    "gneiss": "waves", "schist": "schist", "phyllite": "schist", "slate": "hlines", "quartzite": "dots",
+    "marble": "brick", "khondalite": "schist+fine_dots", "fracture": "fractures", "fractured": "fractures",
+    "solid": "blank", "plain": "blank", "none": "blank", "default": "blank",
+}
+
+
+def resolve_pattern(text) -> str:
+    """The drawable pattern for what stands in a legend: pattern names pass, rock names are looked up,
+    and a name nobody knows draws plain."""
+    out = []
+    for part in str(text or "").lower().split("+"):
+        name = part.strip()
+        key = name.replace("_", " ").replace("-", " ")
+        hit = name if name in PATTERNS else PATTERN_NAMES.get(key) or PATTERN_NAMES.get(key.rstrip("s"))
+        out += [p for p in (hit or "blank").split("+") if p not in out]
+    out = [p for p in out if p != "blank"] or ["blank"]
+    return "+".join(out)
+
+
 def unknown_type(code: str) -> LithType:
     return LithType(code, f"{code} (not in legend)", "#EEEEEE", "blank", "Other")
 
@@ -102,7 +131,7 @@ class Legend:
                 code,
                 _str_or(r.get("name"), base.name),
                 _str_or(r.get("color"), base.color),
-                _str_or(r.get("pattern"), base.pattern),
+                resolve_pattern(r["pattern"]) if _str_or(r.get("pattern"), "") else base.pattern,
                 _str_or(r.get("group"), base.group),
             )
         return Legend(types)
