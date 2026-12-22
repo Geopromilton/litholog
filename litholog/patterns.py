@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import re
+
 import numpy as np
 from matplotlib.collections import LineCollection
 from matplotlib.colors import to_rgb
@@ -100,6 +102,30 @@ def unknown_type(code: str) -> LithType:
     return LithType(code, f"{code} (not in legend)", "#EEEEEE", "blank", "Other")
 
 
+_NAME_WORDS = {   # words of a rock or soil name -> default code whose colour and pattern it takes
+    "topsoil": "TOP", "black cotton": "BCS", "red soil": "RSOIL", "made ground": "FILL", "fill": "FILL",
+    "sandy clay": "SCLAY", "clay": "CLAY", "silt": "SILT", "gravel": "GRAV", "cobbles": "GRAV", "boulders": "GRAV",
+    "sandstone": "SST", "sand": "SAND", "kankar": "KANK", "calcrete": "KANK", "laterite": "LAT",
+    "lithomarge": "LITHO", "saprolite": "SAPR", "weathered granite": "WGRA", "fractured granite": "FGRA",
+    "granite": "GRA", "weathered gneiss": "WGN", "fractured gneiss": "FGN", "gneiss": "GN", "charnockite": "GN",
+    "schist": "SCH", "phyllite": "PHY", "slate": "PHY", "quartzite": "QTZ", "iron formation": "BIF",
+    "dolerite": "DOL", "vesicular basalt": "VBAS", "basalt": "BAS", "shale": "SHL", "mudstone": "SHL",
+    "siltstone": "SHL", "limestone": "LST", "chalk": "LST", "dolomite": "LST", "no recovery": "NOREC",
+}
+
+
+def look_for_name(name) -> LithType | None:
+    """The default colour and pattern for a rock or soil name, or None. The last word of a description
+    is its main soil ("sandy silty clay" is a clay), so the match that ends latest wins."""
+    text = re.sub(r"[^a-z]+", " ", str(name or "").lower())
+    best = None
+    for words, code in _NAME_WORDS.items():
+        for m in re.finditer(rf"\b{words}s?\b", text):
+            if best is None or (m.end(), m.end() - m.start()) > best[0]:
+                best = ((m.end(), m.end() - m.start()), code)
+    return DEFAULT_LEGEND[best[1]] if best else None
+
+
 class Legend:
     """Code -> LithType lookup. Codes are case-insensitive."""
 
@@ -126,7 +152,10 @@ class Legend:
             code = str(r.get("code", "")).strip().upper()
             if not code:
                 continue
-            base = types.get(code) or LithType(code, code, "#EEEEEE")
+            base = types.get(code)
+            if base is None:
+                like = look_for_name(_str_or(r.get("name"), code))
+                base = LithType(code, code, like.color, like.pattern, like.group) if like else LithType(code, code, "#EEEEEE")
             types[code] = LithType(
                 code,
                 _str_or(r.get("name"), base.name),

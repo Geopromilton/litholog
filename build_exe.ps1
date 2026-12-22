@@ -1,5 +1,5 @@
 # Build LithoLog Studio into dist\LithoLogStudio and refresh portable\LithoLogStudio.
-# Run from D:\LithoLog Studio:  powershell -ExecutionPolicy Bypass -File build_exe.ps1
+# Run from the repository folder:  powershell -ExecutionPolicy Bypass -File build_exe.ps1
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $py = Join-Path $PSScriptRoot ".venv312\Scripts\python.exe"

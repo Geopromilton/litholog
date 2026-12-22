@@ -66,8 +66,8 @@ def sidebar():
     bnd_ups = []
     if source == "Upload my data":
         data_up = st.sidebar.file_uploader(
-            "Borehole data", type=["xlsx", "xls", "txt", "dat", "tsv", "csv"],
-            help="LithoLog Excel workbook, or a GMS borehole file (Name, X, Y, Z, Material).")
+            "Borehole data", type=["xlsx", "xls", "ags", "txt", "dat", "tsv", "csv"],
+            help="LithoLog Excel workbook, an AGS4 file, or a GMS borehole file (Name, X, Y, Z, Material).")
         legend_up = st.sidebar.file_uploader(
             "Legend (optional)", type=["csv", "xlsx"],
             help="Code, Name, Color, Pattern - names and colours for your lithology codes.")

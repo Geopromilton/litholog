@@ -655,7 +655,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
 
     def open_data(self):
         path, _ = QFileDialog.getOpenFileName(self, "Open borehole data", "",
-                                              "Borehole data (*.xlsx *.xls *.csv *.txt *.dat *.tsv);;All files (*)")
+                                              "Borehole data (*.xlsx *.xls *.csv *.ags *.txt *.dat *.tsv);;All files (*)")
         if path and self._may_close():
             if Path(path).suffix.lower() == ".csv" and _sheet_folder(Path(path)):
                 path = str(Path(path).parent)      # one CSV per sheet: the folder is the data set

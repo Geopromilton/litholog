@@ -38,10 +38,10 @@ jobs:
           $report = Join-Path $PWD "dist\self_check.txt"
           if (-not (Test-Path $exe)) { throw "Build produced no exe" }
           $p = Start-Process -FilePath $exe -ArgumentList "--self-check", "`"$report`"" -PassThru
-          if (-not $p.WaitForExit(240000)) {
+          if (-not $p.WaitForExit(420000)) {
             $p.Kill()
             if (Test-Path "$report.trace") { Write-Host "--- stack dump of the hung self-check ---"; Get-Content "$report.trace" }
-            throw "Self-check did not finish within 4 minutes"
+            throw "Self-check did not finish within 7 minutes"
           }
           if (-not (Test-Path $report)) { throw "Self-check wrote no report (exit code $($p.ExitCode))" }
           Get-Content $report

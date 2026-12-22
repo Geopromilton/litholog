@@ -1,74 +1,74 @@
 # LithoLog Studio
 
-Borehole logging, cross-sections, 3D lithology and aquifer models for hydrogeology and geotechnics, with
-geotechnical, hydrochemical and mining-geology add-ons. Version 5.2.0.
+Borehole logs, cross-sections, 3D geology, groundwater, water chemistry, geotechnics and grade models from one
+Excel workbook. Free and open source (MIT). Version 6.0.0.
 
-LithoLog reads one Excel workbook (or GMS, LAS and Surpac files) and produces strip logs, correlated
-cross-sections with well construction, fence diagrams, contour maps, smooth lithology solids with saturated
-aquifer storage, and DXF, Google Earth and Surpac exports. It is available three ways:
+![LithoLog Studio](docs/images/studio_model.png)
 
-| Interface | Start it with | Needs |
+| Interface | Start it with | Install |
 |---|---|---|
-| **Desktop studio** (Qt + VTK, ribbon interface) | `litholog studio`, `python -m litholog.studio`, or `LithoLogStudio.bat` | `pip install -e ".[gui]"` |
+| **Desktop studio** | `litholog studio` or `LithoLogStudio.bat` | `pip install -e ".[gui]"` |
 | **Command line** | `litholog ...` or `python -m litholog ...` | `pip install -e .` |
-| **Browser app** (Streamlit, six pages) | `litholog app` | `pip install -e ".[app]"` |
+| **Browser app** | `litholog app` | `pip install -e ".[app]"` |
 
-On Windows, `LithoLogStudio.exe` and `portable\LithoLogStudio\` hold a packaged build of the desktop studio.
-It is built separately from this source tree.
-
-## Install
-
-```bash
-pip install -e .            # library and command line
-pip install -e ".[gui]"     # desktop studio (PySide6, PyVista)
-pip install -e ".[dev]"     # tests
-python -m pytest            # run the test suite
-```
-
-Logs go to `%LOCALAPPDATA%\LithoLog Studio` (or `~/.litholog`) and exports to
-`Documents\LithoLog Studio\exports`. Set `LITHOLOG_HOME` to put both somewhere else.
+Python 3.10 or newer. A Windows build that needs no Python is made by the "Build Windows Studio" workflow in the
+Actions tab. Its download is `LithoLogStudio-Windows`: unzip it then run `LithoLogStudio.exe`.
 
 ## Quick start
 
 ```bash
-litholog template my_site.xlsx         # input workbook with example rows
-# fill in my_site.xlsx
-litholog validate my_site.xlsx         # overlaps, gaps, bad depths, unknown codes
-litholog striplog my_site.xlsx         # strip logs in ./striplogs
+litholog template my_site.xlsx              # workbook with example rows, ready to fill in
+litholog validate my_site.xlsx              # overlaps, gaps, bad depths, unknown codes
+litholog striplog my_site.xlsx              # strip logs in ./striplogs
 litholog section my_site.xlsx -b BH-01 BH-02 BH-03
-litholog dxf my_site.xlsx              # 3D boreholes to AutoCAD DXF (R12)
-litholog kmz my_site.xlsx --crs EPSG:32643
-litholog piper my_site.xlsx            # needs a WaterQuality sheet
+litholog chemistry my_site.xlsx --by aquifer
+litholog grades my_site.xlsx -e fe --cell 50 --dz 4
 ```
 
-## Input workbook
+In the studio press **Home > Tutorial project**. [examples/tutorial/TUTORIAL_GUIDE.md](examples/tutorial/TUTORIAL_GUIDE.md)
+goes through every tab with that data. [docs/USER_MANUAL.md](docs/USER_MANUAL.md) explains the methods and their limits.
+The tutorial project is synthetic.
+
+## What it reads
+
+An Excel workbook, a folder of CSV files with the same names, an **AGS4** ground-investigation file (`.ags`), a GMS
+borehole text file or LAS 2.0 curves. Boundaries come from Shapefile, KML or GeoJSON. Ground surfaces come from GeoTIFF,
+ESRI ASCII, HGT or a Copernicus 30 m download inside the studio.
 
 | Sheet | One row per | Key columns |
 |---|---|---|
 | Boreholes | borehole | Borehole ID, X, Y, Elevation, Total depth |
 | Lithology | interval | Borehole ID, From, To, Code, Description |
-| Construction | well element | Borehole ID, From, To, Element (casing, screen, gravel pack, seal), Diameter |
-| WaterLevels | water level | Borehole ID, Date, Depth to water |
+| Construction | well element | Borehole ID, From, To, Element, Diameter, Material |
+| WaterLevels | reading | Borehole ID, Date, Depth to water |
 | Downhole | reading | Borehole ID, Depth, Parameter, Value, Unit |
-| Geotech | test interval | Borehole ID, From, To, SPT N, RQD, USCS, Recovery |
-| WaterQuality | sample | Borehole ID, Date, Ca, Mg, Na, K, HCO3, SO4, Cl, NO3, pH, EC |
+| Geotech | test or core run | Borehole ID, From, To, SPT N, N60, RQD, Recovery |
+| WaterQuality | sample | Borehole ID, Date, Ca, Mg, Na, K, HCO3, CO3, SO4, Cl, NO3, F, pH, EC, TDS |
 | Survey | station | Borehole ID, Depth, Dip, Azimuth |
 | Assays | interval | Borehole ID, From, To, grades, Density |
+| Fractures | fracture | Borehole ID, Depth, Dip, Dip direction, Aperture, Yield |
 | Legend | lithology code | Code, Name, Color, Pattern |
+
+Only Boreholes and Lithology are needed. The others switch on the tools that use them.
 
 ## Commands
 
 | Command | Does |
 |---|---|
-| `template`, `validate`, `convert` | create, check, or convert (GMS text, CSV folder) to a workbook |
-| `striplog`, `section`, `fence` | strip logs, cross-sections with well construction, 3D fence diagrams |
-| `map` | contour maps and ESRI ASCII grids (IDW or kriging) |
+| `template`, `validate`, `convert` | create, check or convert a workbook (AGS4, GMS text and CSV folders go in) |
+| `striplog`, `section`, `fence` | strip logs, cross-sections with well construction, fence diagrams |
+| `well`, `survey` | well-construction drawings, drillhole paths by minimum curvature |
+| `map` | contour maps and ESRI ASCII grids (IDW, linear or kriging) |
 | `model` | 3D lithology solids, volumes and saturated storage |
-| `dxf`, `kmz` | AutoCAD DXF and Google Earth exports |
-| `piper`, `stiff` | hydrochemical diagrams |
-| `openhydro` | layer bases and observation wells as OpenHydro Studio import files (see below) |
+| `chemistry` | 14 water-chemistry figures and a results workbook |
+| `piper`, `stiff` | one diagram on its own |
+| `grades` | grade block model, grade-tonnage, swath plots, variogram, cross-validation and an ultimate pit |
+| `dxf`, `kmz` | AutoCAD DXF and Google Earth |
+| `openhydro` | layer bases and observation wells for OpenHydro Studio |
 | `legend` | print or draw the lithology legend |
-| `app`, `studio` | open the browser app or the desktop studio |
+| `studio`, `app` | open the desktop studio or the browser app |
+
+`litholog COMMAND --help` lists the options of each one.
 
 ## Use with OpenHydro Studio
 
@@ -76,11 +76,11 @@ litholog piper my_site.xlsx            # needs a WaterQuality sheet
 litholog openhydro my_site.xlsx -o openhydro_import --layers "Soil=SOIL;Weathered=CLAY,SAND;Rock=LST,GRN"
 ```
 
-This writes `litholog_soundings.csv` (depth of each layer base below ground, a zero-thickness layer where a
-hole lacks that unit, blanks where the hole stops short) and `litholog_observation_wells.csv` (collar, well
-depth and depth to water). Import them in OpenHydro Studio with *Data > Subsurface > Soundings* and
-*Data > Wells > Observation*. The X and Y in the workbook must already be in the model's projected CRS.
-Leave out `--layers` to use one layer per lithology code, ordered by average depth.
+This writes `litholog_soundings.csv` (depth of each layer base below ground, a zero-thickness layer where a hole lacks
+that unit, blanks where the hole stops short) and `litholog_observation_wells.csv` (collar, well depth and depth to
+water). Import them in OpenHydro Studio with *Data > Subsurface > Soundings* and *Data > Wells > Observation*. The X and Y
+in the workbook must already be in the model's projected CRS. Leave out `--layers` to use one layer per lithology code,
+ordered by average depth.
 
 ## Python
 
@@ -94,28 +94,38 @@ if len(project.water_quality):
     save_piper(project, "piper.png")
 ```
 
-## Maturity
+## How far to trust it
 
-| Area | State |
+| Area | Checked against |
 |---|---|
-| Logs, sections, fences, maps, solids, aquifer storage, DXF, KMZ, hydrochemistry | Covered by the test suite and used on the sample data |
-| Minimum-curvature surveys, cut and fill, charge-balance error, SPT correction | Checked against exact analytical results (`tests/test_numerics.py`) |
-| SPT N60 and (N1)60 correction | Checked against the published factor tables (`tests/test_numerics.py`). Hammer energy, rod length, borehole and sampler factors are applied; overburden stress assumes dry soil unless you supply sigma'v |
-| 3D kriging, grade block models, grade-tonnage, Surpac `.str` and `.dtm` | Experimental. Not yet validated against GSLIB or commercial software |
+| Minimum curvature, SPT N60 and (N1)60, charge balance, cut and fill | exact results and published factor tables (`tests/test_numerics.py`) |
+| Mineral saturation (calcite, dolomite, gypsum) | the seawater example of the PHREEQC manual, within 0.03 |
+| Kriging weights, variance and block kriging | a separate hand-built solution (`tests/test_mining.py`) |
+| Ultimate pit | every possible pit on 260 small random models |
+| AGS4 import | a small hand-written file only. Compare the first real file you load with its PDF logs |
 
-Treat anything in the experimental rows as a screening tool.
+**Grade models are a screening tool.** They haven't been compared with commercial packages on a real deposit. The search
+pass that filled a block shows how well it is informed, but it is not a JORC, NI 43-101 or UNFC class: that is a Competent
+Person's decision. The ultimate pit has no ramps, scheduling, discounting or minimum mining width.
 
-## Repository layout
+## Development
+
+```bash
+pip install -e ".[gui,dev]"
+pytest -q                     # on Linux without a screen: xvfb-run -a pytest -q
+```
 
 ```
 litholog/            library, command line, browser app (app.py)
 litholog/studio/     desktop studio (PySide6 + PyVista)
-tests/               pytest suite (tests/data holds the small reference workbook)
+tests/               pytest suite
 examples/            sample workbook and tutorial data
 docs/                user manual
 ```
 
+Logs go to `%LOCALAPPDATA%\LithoLog Studio` (or `~/.litholog`). Set `LITHOLOG_HOME` to put them somewhere else.
+
 ## Licence
 
-MIT. RockWorks, GMS and Surpac are trademarks of their owners. LithoLog Studio is independent software, and
-it reads and writes some of their file formats.
+MIT. RockWorks, GMS, Surpac, AutoCAD and Google Earth are trademarks of their owners. LithoLog Studio is independent
+software that reads and writes some of their file formats.

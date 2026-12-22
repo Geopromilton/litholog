@@ -28,7 +28,7 @@ def main(argv=None) -> int:
     c.add_argument("-l", "--legend", help="legend file for material IDs / codes")
 
     s = sub.add_parser("striplog", help="draw strip logs for every (or selected) borehole")
-    s.add_argument("data", help="Excel workbook, folder of CSV files, or GMS borehole .txt")
+    s.add_argument("data", help="Excel workbook, folder of CSV files, AGS4 file (.ags), or GMS borehole .txt")
     s.add_argument("-l", "--legend", help="legend file (CSV/Excel: Code, Name, Color, Pattern)")
     s.add_argument("-o", "--out", default="striplogs", help="output folder (default: striplogs)")
     s.add_argument("-b", "--boreholes", nargs="+", help="only these borehole IDs")

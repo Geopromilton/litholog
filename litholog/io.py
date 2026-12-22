@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from .patterns import DEFAULT_LEGEND, PATTERNS, Legend
+from .ags import load_ags, looks_like_ags
 from .project import TABLE_COLUMNS, Project, empty_table
 
 SHEET_ALIASES = {
@@ -264,12 +265,14 @@ GMS_SUFFIXES = (".txt", ".dat", ".tsv", ".bor")
 
 
 def load_project(path, name: str | None = None, legend=None) -> Project:
-    """Load an Excel workbook, a folder of CSV files, or a GMS borehole text file.
+    """Load an Excel workbook, a folder of CSV files, an AGS4 file or a GMS borehole text file.
 
     ``legend`` (a file path or Legend) overrides/extends the lithology codes.
     """
     path = Path(path)
-    if path.is_file() and (path.suffix.lower() in GMS_SUFFIXES or _looks_like_gms(path)):
+    if path.is_file() and path.suffix.lower() != ".xlsx" and (path.suffix.lower() == ".ags" or looks_like_ags(path)):
+        project = load_ags(path, name=name)
+    elif path.is_file() and (path.suffix.lower() in GMS_SUFFIXES or _looks_like_gms(path)):
         project = load_gms(path, name=name)
     else:
         project = _load_tables(path, name)

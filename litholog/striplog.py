@@ -266,7 +266,7 @@ def _track_title(ax, key, bh, s):
     h = s.title_h
     titles = {"depth": "Depth\n(m bgl)", "elev": "Elev.\n(m amsl)", "lith": "Lithology",
               "desc": "Description", "well": "Well\nconstruction",
-              "spt": "SPT (N60)\nblows/30cm", "rqd": "RQD / TCR\n(%)"}
+              "spt": ("SPT N60" if _has_n60(bh.geotech) else "SPT N (field)") + "\n(blows/30 cm)", "rqd": "RQD / TCR\n(%)"}
     if key.startswith("curve:"):
         p = key.split(":", 1)[1]
         unit = bh.downhole.loc[bh.downhole["parameter"].astype(str) == p, "unit"].dropna()
@@ -277,11 +277,15 @@ def _track_title(ax, key, bh, s):
             color=INK, linespacing=1.1)
 
 
+def _has_n60(gt) -> bool:
+    return "n60" in gt.columns and gt["n60"].notna().any()
+
+
 def _spt_track(ax, bh, top, bottom):
     gt = bh.geotech
     if not len(gt):
         return
-    col = "n60" if "n60" in gt.columns and gt["n60"].notna().any() else "spt_n"
+    col = "n60" if _has_n60(gt) else "spt_n"
     if col not in gt.columns:
         return
     sub = gt.dropna(subset=[col, "from"])
@@ -292,7 +296,9 @@ def _spt_track(ax, bh, top, bottom):
             continue
         val = min(float(r[col]), 60.0)
         ax.barh((f + t) / 2, val, height=max(0.4, t - f), left=0, color="#E67E22", edgecolor="#B95C00", lw=0.6, alpha=0.85)
-        ax.text(val + 1.5, (f + t) / 2, f"{int(r[col])}", va="center", fontsize=7, color=INK)
+        inside = val > 48
+        ax.text(val - 1.5 if inside else val + 1.5, (f + t) / 2, f"{int(r[col])}", va="center",
+                ha="right" if inside else "left", fontsize=7, color=INK)
     ax.set_xlim(0, 60)
     ax.set_xticks([0, 20, 40, 60])
     ax.tick_params(labelsize=6.6, length=2)
@@ -319,7 +325,9 @@ def _rqd_track(ax, bh, top, bottom):
             rqd_val = min(100.0, float(r["rqd"]))
             col = "#5CB85C" if rqd_val >= 75 else ("#F0AD4E" if rqd_val >= 50 else "#D9534F")
             ax.barh(mid, rqd_val, height=h * 0.75, left=0, color=col, edgecolor="#333333", lw=0.5, alpha=0.8)
-            ax.text(rqd_val + 2, mid, f"{int(rqd_val)}%", va="center", fontsize=6.6, color=INK)
+            inside = rqd_val > 72
+            ax.text(rqd_val - 2 if inside else rqd_val + 2, mid, f"{int(rqd_val)}%", va="center",
+                    ha="right" if inside else "left", fontsize=6.6, color=INK)
     ax.set_xlim(0, 100)
     ax.set_xticks([0, 50, 100])
     ax.tick_params(labelsize=6.6, length=2)
