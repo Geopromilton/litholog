@@ -52,6 +52,11 @@ def main(argv: list[str] | None = None) -> int:
     """Open the window; ``argv`` may name a borehole data file or a .litholog project."""
     args = list(sys.argv[1:] if argv is None else argv)
     _note("start")
+    from .graphics import prepare
+
+    code = prepare(args, _note)
+    if code is not None:
+        return code
     try:
         os.environ.setdefault("QT_API", "pyside6")
         from PySide6.QtCore import QTimer

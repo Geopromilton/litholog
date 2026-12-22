@@ -15,6 +15,19 @@ for pkg in ("pyvista", "pyvistaqt", "qtawesome", "pyproj", "skimage", "scipy.spa
     binaries += b
     hiddenimports += h
 
+# Qt's software renderer, for PCs without an OpenGL 3.2 driver (see litholog/studio/graphics.py)
+import shutil
+from pathlib import Path
+
+import PySide6
+
+software = Path(PySide6.__path__[0]) / "opengl32sw.dll"
+if software.exists():
+    renamed = Path(workpath) / "software_gl" / "opengl32.dll"
+    renamed.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(software, renamed)
+    datas.append((str(renamed), "software_gl"))     # as data, so that it is never loaded by accident
+
 a = Analysis(
     ["litholog_studio_entry.py"],
     pathex=["."],

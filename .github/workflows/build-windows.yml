@@ -43,6 +43,10 @@ jobs:
             if (Test-Path "$report.trace") { Write-Host "--- stack dump of the hung self-check ---"; Get-Content "$report.trace" }
             throw "Self-check did not finish within 7 minutes"
           }
+          Get-Content "$env:LOCALAPPDATA\LithoLog Studio\studio_debug.log" -ErrorAction SilentlyContinue
+          if (-not (Test-Path $report)) {
+            if (Test-Path "$report.trace") { Write-Host "--- where it stopped ---"; Get-Content "$report.trace" }
+          }
           if (-not (Test-Path $report)) { throw "Self-check wrote no report (exit code $($p.ExitCode))" }
           Get-Content $report
           if (-not (Select-String -Path $report -Pattern "RESULT: PASS" -Quiet)) { throw "Self-check failed" }
