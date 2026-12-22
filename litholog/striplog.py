@@ -184,9 +184,8 @@ def _page_figure(bh, legend, s: Style, top, bottom, page_no, n_pages):
     step = _nice_step(bottom - top, 12)
     ticks = np.arange(math.ceil(top / step) * step, bottom + 1e-9, step)
     for key, ax in axes.items():
-        ax.add_patch(Rectangle((ax.get_xlim()[0], top), np.diff(ax.get_xlim())[0], bottom - top,
-                               facecolor="none", edgecolor=INK, lw=0.6, zorder=6))
-        if key not in ("depth", "elev", "lith"):
+        ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, facecolor="none", edgecolor=INK, lw=0.6, zorder=6))
+        if key not in ("depth", "elev", "lith", "desc"):
             for t in ticks:
                 ax.axhline(t, color=GRID, lw=0.3, zorder=0)
 
@@ -340,7 +339,8 @@ def _depth_track(ax, ticks, step, top, bottom, label_fn):
     for t in ticks:
         ax.plot([0.62, 1], [t, t], color=INK, lw=0.6)
         va = "top" if abs(t - top) < 1e-9 else "bottom" if abs(t - bottom) < 1e-9 else "center"
-        ax.text(0.57, t, f"{label_fn(t):g}", ha="right", va=va, fontsize=7.4, color=INK)
+        gap = {"top": 1, "bottom": -1, "center": 0}[va] * 0.004 * (bottom - top)      # clear of the frame
+        ax.text(0.57, t + gap, f"{label_fn(t):g}", ha="right", va=va, fontsize=7.4, color=INK)
 
 
 def _lith_track(ax, bh, legend, top, bottom):
@@ -476,7 +476,7 @@ def _well_track(ax, bh, top, bottom):
         ax.add_patch(Polygon([[-0.12, d - tri_h], [0.12, d - tri_h], [0, d]], closed=True,
                              facecolor=WATER, edgecolor="none", alpha=alpha, zorder=6))
         if i == 0:
-            ax.text(0.2, d + tri_h * 0.3, f"{d:g}", fontsize=7, color=WATER, ha="left", va="top",
+            ax.text(0, d + tri_h * 0.4, f"{d:g}", fontsize=7, color=WATER, ha="center", va="top",
                     zorder=6, bbox=dict(facecolor="white", edgecolor="none", pad=0.4, alpha=0.85))
 
 

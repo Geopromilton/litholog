@@ -121,7 +121,9 @@ class StartPage(QScrollArea):
         for c in self.cards:
             c.refresh()
         while self.recent_box.count():
-            self.recent_box.takeAt(0).widget().deleteLater()
+            old = self.recent_box.takeAt(0).widget()
+            old.hide()
+            old.deleteLater()
         files = recent()
         self.recent_title.setVisible(bool(files))
         for p in files:

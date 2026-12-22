@@ -12,6 +12,11 @@ version 6.0 with the tutorial project, which is synthetic.
 
 ![The studio with the tutorial model](images/studio_model.png)
 
+The program opens on a start page with four choices: the tutorial project, your own borehole data, a saved project or a new
+workbook to fill in. The projects you used last are listed below them.
+
+![The start page](images/start_page.png)
+
 The ribbon at the top holds the tools in seven tabs: Home, Boreholes, Sections, Maps, 3D Model, Analysis and View. The
 Project panel on the left lists boreholes and units: untick one to hide it. The Properties panel on the right sets the model.
 Each result opens as a page in the middle. Messages at the bottom record what was done and what to check.

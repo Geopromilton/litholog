@@ -88,3 +88,33 @@ def test_studio_self_check(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=420)
     assert out.exists(), r.stderr[-2000:]
     assert "RESULT: PASS" in out.read_text(encoding="utf-8"), out.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform == "linux" and not os.environ.get("DISPLAY"), reason="needs a display (use xvfb-run)")
+def test_start_page_and_ribbon(tmp_path):
+    """The program opens on the start page, leaves it once data is loaded and shows every ribbon label whole."""
+    import subprocess
+
+    code = f"""
+from PySide6.QtWidgets import QApplication, QToolButton
+app = QApplication([])
+from litholog.studio.mainwindow import MainWindow
+w = MainWindow(); w.resize(1280, 800); w.show(); app.processEvents()
+assert w.docs.tabText(w.docs.currentIndex()) == "Start"
+for b in w.ribbon.findChildren(QToolButton):
+    if b.isVisible() and b.text():
+        need = max(b.fontMetrics().horizontalAdvance(t) for t in b.text().replace("&&", "&").split("\\n"))
+        assert need <= b.width(), (b.text(), need, b.width())
+w.open_path({str(DEMO)!r})
+import time
+end = time.time() + 120
+while (w._job is not None or w._later.isActive()) and time.time() < end:
+    app.processEvents(); time.sleep(0.02)
+app.processEvents()
+assert w.docs.tabText(w.docs.currentIndex()) != "Start"
+print("start page ok", flush=True)
+import os; os._exit(0)
+"""
+    env = dict(os.environ, LITHOLOG_HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path), PYTHONPATH=str(ROOT))
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=240)
+    assert "start page ok" in r.stdout, r.stderr[-2000:]

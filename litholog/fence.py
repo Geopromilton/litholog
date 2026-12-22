@@ -118,7 +118,6 @@ def fence_figure(project: Project, edges, legend: Legend | None = None, ve: floa
     ax.set_xlim(min(xs), max(xs) + 0.07 * (max(xs) - min(xs)))      # room between the last hole and the scale
     ax.set_ylim(min(ys), max(ys))
     ax.set_zlim(min(zs), max(zs))
-    ax.margins(0)
     xr, yr, zr = max(xs) - min(xs) or 1, max(ys) - min(ys) or 1, max(zs) - min(zs) or 1
     if ve is None:  # make the vertical ~ 35 % of the larger horizontal extent
         ve = max(1.0, round(0.35 * max(xr, yr) / zr))

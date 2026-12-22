@@ -398,11 +398,12 @@ class Viewer3D(QWidget):
     def _labels(self):
         self.plotter.remove_actor("borehole_labels", render=False)
         tags = [t for t in getattr(self, "_tags", []) if self.scene_state.get(("borehole", t[0]), {}).get("visible", True)]
-        if not tags or not getattr(self, "_want_labels", True):
+        if not tags or not getattr(self, "_want_labels", True) or self._print > 1:      # in print: see _write
             return
         self.plotter.add_point_labels(np.array([t[1] for t in tags]), [t[0] for t in tags], name="borehole_labels",
                                       point_size=0, font_size=self.label_size,
-                                      font_family="times" if self._print > 1 else None, text_color=self._ink(), shape=None,
+                                      text_color=self._ink(), shape="rounded_rect", margin=2, shape_opacity=0.7,
+                                      shape_color="white" if pv.Color(self._ink()).float_rgb[0] < 0.5 else "#1B2330",
                                       always_visible=True, show_points=False, reset_camera=False, render=False)
 
     def set_borehole_visible(self, bid, visible):
@@ -561,7 +562,7 @@ class Viewer3D(QWidget):
         axes = self.plotter.show_bounds(bounds=(w[0, 0], w[1, 0], w[0, 1], w[1, 1], w[0, 2], w[1, 2]), axes_ranges=list(b),
                                         xtitle="Easting (m)", ytitle="Northing (m)", ztitle="Elevation (m)", grid="back",
                                         location="outer", color=self._ink(), font_size=self.axis_size, fmt="%.0f",
-                                        font_family="times" if self._print > 1 else None, n_xlabels=counts[0], n_ylabels=counts[1], n_zlabels=counts[2], use_3d_text=False,
+                                        n_xlabels=counts[0], n_ylabels=counts[1], n_zlabels=counts[2], use_3d_text=False,
                                         render=False)
         # Easting and northing meet at a corner of the box: only the northing is written there.
         from vtkmodules.vtkCommonCore import vtkStringArray
@@ -569,19 +570,22 @@ class Viewer3D(QWidget):
         names = vtkStringArray()
         ticks = np.linspace(b[0], b[1], counts[0])
         for i, v in enumerate(ticks):
-            names.InsertNextValue(f"{v:.0f}" if 0 < i < len(ticks) - 1 else "")
+            names.InsertNextValue(f"{v:.0f}" if 0 < i < len(ticks) - 1 else " ")
         axes.SetAxisLabels(0, names)
         high = vtkStringArray()                    # the lowest elevation sits on the northing at the corner
         for i, v in enumerate(np.linspace(b[4], b[5], counts[2])):
-            high.InsertNextValue(f"{v:.0f}" if i else "")
+            high.InsertNextValue(f"{v:.0f}" if i else " ")
         axes.SetAxisLabels(2, high)
-        for k in range(3) if self._print > 1 else ():
-            axes.GetTitleTextProperty(k).SetFontFamilyToTimes()
-            axes.GetLabelTextProperty(k).SetFontFamilyToTimes()
-        if self._print > 1:             # a large picture: numbers and titles keep their distance
-            axes.SetLabelOffset(axes.GetLabelOffset() * self._print)
-            far = axes.GetTitleOffset()
-            axes.SetTitleOffset([d * self._print * 1.6 for d in far] if isinstance(far, (tuple, list)) else far * self._print * 1.6)
+        self._axis_marks = [np.linspace(b[2 * k], b[2 * k + 1], counts[k]) for k in range(3)], w
+        if self._print > 1:             # _write puts the numbers on the finished picture
+            for k in range(3):
+                empty = vtkStringArray()
+                for _ in range(counts[k]):
+                    empty.InsertNextValue(" ")
+                axes.SetAxisLabels(k, empty)
+            axes.SetXTitle(" ")
+            axes.SetYTitle(" ")
+            axes.SetZTitle(" ")
 
     def set_axes_grid(self, on: bool):
         self.show_axes_grid = bool(on)
@@ -704,6 +708,113 @@ class Viewer3D(QWidget):
         out.paste(strip.resize((img.width, strip.height)), (0, img.height))
         return out
 
+    def _write(self, img, text_px: float):
+        """Coordinates and borehole names on a printed picture, in the typeface of the figures.
+
+        Each name has a light ground and a line to its hole, and keeps clear of the others."""
+        import matplotlib.pyplot as plt
+        from PIL import Image
+
+        from ..style import publication_style
+
+        high, wide = img.shape[:2]
+        ren = self.plotter.renderer
+
+        def page(points):
+            out = []
+            for q in np.atleast_2d(np.asarray(points, float)):
+                ren.SetWorldPoint(*q, 1.0)
+                ren.WorldToDisplay()
+                out.append(ren.GetDisplayPoint()[:2])
+            return np.array(out)
+
+        paper = tuple(img[-1, 0, :3] / 255)
+        em, ink = text_px, self._ink()
+        size = em * 72 / 100
+        with publication_style():
+            fig = plt.figure(figsize=(wide / 100, high / 100), dpi=100)
+            fig.patch.set_alpha(0)
+            ax = fig.add_axes([0, 0, 1, 1])
+            ax.set(xlim=(0, wide), ylim=(0, high))
+            ax.axis("off")
+            if self.show_axes_grid and self.bounds is not None:
+                marks, w = self._axis_marks
+                middle = page([w.mean(axis=0)])[0]
+                for k, name in enumerate(("Easting (m)", "Northing (m)", "Elevation (m)")):
+                    edges = []
+                    for u in (0, 1):
+                        for v in (0, 1):
+                            ends = np.empty((2, 3))
+                            ends[:, k] = w[:, k]
+                            ends[:, (k + 1) % 3], ends[:, (k + 2) % 3] = w[u, (k + 1) % 3], w[v, (k + 2) % 3]
+                            edges.append((page(ends), ends))
+                    if k == 2:                       # elevations at the left, coordinates along the lower edges
+                        flat, ends = min(edges, key=lambda e: e[0][:, 0].mean())
+                    else:
+                        flat, ends = min(edges, key=lambda e: e[0][:, 1].mean())
+                    along = flat[1] - flat[0]
+                    length = np.hypot(*along)
+                    if length < 6 * em:              # seen end on
+                        continue
+                    out = np.array([along[1], -along[0]]) / length
+                    if np.dot(out, flat.mean(axis=0) - middle) < 0:
+                        out = -out
+                    n = len(marks[k])
+                    texts = [f"{m:.0f}" for m in marks[k]]
+                    reach = 0.0
+                    for t, text in zip(np.linspace(0, 1, n), texts):
+                        half = np.array([0.25 * em * len(text), 0.45 * em])          # half the size of the number
+                        gap = 0.5 * em + abs(out) @ half
+                        reach = max(reach, gap + abs(out) @ half)
+                        if (k < 2 and t in (0, 1)) or (k == 2 and t == 0):          # corners belong to two axes
+                            continue
+                        at = page([ends[0] + t * (ends[1] - ends[0])])[0]
+                        ax.plot(*np.array([at, at + out * 0.35 * em]).T, color=ink, lw=size * 0.06)
+                        ax.text(*(at + out * gap), text, fontsize=size * 0.85, color=ink, ha="center", va="center")
+                    turn = (np.degrees(np.arctan2(along[1], along[0])) + 90) % 180 - 90
+                    turn += 180 if k == 2 and turn < 0 else 0        # elevations read upwards
+                    ax.text(*(flat.mean(axis=0) + out * (reach + 1.0 * em)), name, fontsize=size, color=ink, ha="center",
+                            va="center", rotation=turn, rotation_mode="anchor")
+            tags = [t for t in getattr(self, "_tags", [])
+                    if self.scene_state.get(("borehole", t[0]), {}).get("visible", True)]
+            if tags and getattr(self, "_want_labels", True):
+                tops = page([t[1] for t in tags])
+                lines = []
+                for (kind, _), acts in self.actors.items():
+                    if kind == "boundary":
+                        for a in acts:
+                            c = page(a.mapper.dataset.points)
+                            lines.append(c)
+                lines = np.concatenate(lines) if lines else np.empty((0, 2))
+                if len(lines) > 1:                   # points close enough together along the outline to be felt
+                    steps = np.linspace(0, 1, 40)[:, None, None]
+                    lines = (lines[:-1] + steps * np.diff(lines, axis=0)).reshape(-1, 2)
+                boxes = []
+                for i in np.argsort(-tops[:, 1]):
+                    name, at = str(tags[i][0]), tops[i]
+                    half = np.array([0.29 * em * len(name) + 0.25 * em, 0.62 * em])
+                    best = None
+                    for up in (1.3, 2.1, 3.0, 4.0):
+                        for side in (0, 0.7, -0.7, 1.5, -1.5):
+                            c = at + np.array([side * half[0], up * em])
+                            cost = 0.35 * up + 0.3 * abs(side)
+                            cost += 8 * sum(np.all(np.abs(c - b) < half + h) for b, h in boxes)
+                            cost += 3 * int(np.any(np.all(np.abs(tops - c) < half, axis=1)))
+                            cost += 2 * int(len(lines) and np.any(np.all(np.abs(lines - c) < half, axis=1)))
+                            if best is None or cost < best[0]:
+                                best = (cost, c)
+                    c = best[1]
+                    boxes.append((c, half))
+                    ax.plot([at[0], c[0]], [at[1], c[1]], color=ink, lw=size * 0.07, zorder=3)
+                    ax.plot(*at, "o", ms=size * 0.28, color=ink, zorder=3)
+                    ax.text(*c, name, fontsize=size * 0.95, color=ink, ha="center", va="center_baseline", zorder=5,
+                            bbox=dict(boxstyle="round,pad=0.18", fc=(*paper, 0.92), ec=ink, lw=size * 0.045))
+            fig.canvas.draw()
+            over = Image.fromarray(np.asarray(fig.canvas.buffer_rgba())).resize((wide, high))
+            plt.close(fig)
+        base = Image.fromarray(img[..., :3]).convert("RGBA")
+        return np.asarray(Image.alpha_composite(base, over).convert("RGB"))
+
     def _render(self, width: int, text_px: float, view: str | None = None):
         """The scene drawn again off screen, ``width`` pixels wide, with text and lines to match."""
         screen, sizes = self.plotter, (self.label_size, self.axis_size)
@@ -742,12 +853,12 @@ class Viewer3D(QWidget):
             self._labels()
             if view and view != "current":
                 self.set_view(view, render=False)
-                for _ in range(3):       # fill the page; the text does not grow with the zoom, so look again
+                for _ in range(3):       # fill the page but leave a margin for the text
                     small = big.screenshot(return_img=True)[::8, ::8].astype(int)
                     ink = np.abs(small - small[-1, 0]).sum(axis=2) > 24
-                    fit = [0.95 * n / 2 / max(np.abs(np.flatnonzero(ink.any(axis=1 - ax)) - n / 2).max(), 1)
+                    fit = [0.80 * n / 2 / max(np.abs(np.flatnonzero(ink.any(axis=1 - ax)) - n / 2).max(), 1)
                            for ax, n in enumerate(small.shape[:2]) if ink.any()]
-                    if not fit or 0.98 < min(fit) < 1.12:
+                    if not fit or 0.98 < min(fit) < 1.03:
                         break
                     big.camera.zoom(float(np.clip(min(fit), 0.6, 2.5)))
                     big.render()
@@ -756,7 +867,7 @@ class Viewer3D(QWidget):
                 big.camera.view_angle = screen.camera.view_angle
                 big.camera.parallel_projection = screen.camera.parallel_projection
                 big.renderer.ResetCameraClippingRange()
-            img = big.screenshot(return_img=True)
+            img = self._write(big.screenshot(return_img=True), text_px)
             used = np.flatnonzero((np.abs(img.astype(int) - img[-1, 0]).sum(axis=2) > 24).any(axis=1))
             if view and view != "current" and len(used):                       # and no empty bands above and below
                 pad = round(text_px)

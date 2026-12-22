@@ -63,6 +63,11 @@ def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: s
     major = levels[::2] if len(levels) > 8 else levels
     ax.clabel(cs, levels=[lv for lv in cs.levels if np.isclose(major, lv).any()], fontsize=6,
               fmt=lambda v: f"{v:g}", inline_spacing=2)
+    near = 0.045 * max(np.ptp(good["x"]), np.ptp(good["y"]))           # a value at a hole wins over a contour number
+    for text in list(cs.labelTexts):
+        px, py = text.get_position()
+        if np.hypot(good["x"] - px, good["y"] - py).min() < near:
+            text.remove()
 
     if arrows is None:
         arrows = kind == "water"
