@@ -4,7 +4,7 @@ cd /d "%~dp0"
 title LithoLog Studio - Open-Source Geotechnical, Hydrogeology & Mining Platform
 
 echo =====================================================================
-echo Launching LithoLog Studio (RockWorks + GMS + Surpac Unified Desktop)
+echo Launching LithoLog Studio 
 echo Location: %~dp0portable\LithoLogStudio\LithoLogStudio.exe
 echo =====================================================================
 

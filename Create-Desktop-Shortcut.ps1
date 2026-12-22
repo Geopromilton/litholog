@@ -1,9 +1,9 @@
-# Creates convenient Windows Shortcuts in D:\LithoLog Studio and on the Desktop
-$TargetDir = "D:\LithoLog Studio"
+# Creates convenient Windows Shortcuts in this folder and on the Desktop
+$TargetDir = $PSScriptRoot
 $ExePath = Join-Path $TargetDir "portable\LithoLogStudio\LithoLogStudio.exe"
 $WshShell = New-Object -ComObject WScript.Shell
 
-# 1. Shortcut in D:\LithoLog Studio
+# 1. Shortcut in this folder
 $LocalShortcutPath = Join-Path $TargetDir "LithoLog Studio (Desktop Shortcut).lnk"
 $Shortcut = $WshShell.CreateShortcut($LocalShortcutPath)
 $Shortcut.TargetPath = $ExePath

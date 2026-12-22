@@ -133,6 +133,40 @@ def main(argv=None) -> int:
     st.add_argument("-o", "--out", default="stiff.png")
     st.add_argument("-l", "--legend", help="legend file (CSV/Excel)")
 
+    ch = sub.add_parser("chemistry", help="all hydrochemistry figures and results: Piper, Durov, Gibbs, EWQI, saturation ...")
+    ch.add_argument("data", help="workbook with a WaterQuality sheet, or a table of samples (CSV/Excel)")
+    ch.add_argument("-o", "--out", default="chemistry", help="output folder")
+    ch.add_argument("--by", help="column to colour the points by, e.g. aquifer or year")
+    ch.add_argument("--dpi", type=int, default=700)
+    ch.add_argument("-f", "--format", default="png", choices=["png", "tif", "pdf", "svg"])
+
+    gr = sub.add_parser("grades", help="block model of the Assays sheet, with grade-tonnage, swath plots and variogram")
+    gr.add_argument("data")
+    gr.add_argument("-e", "--elements", help="grade columns, comma separated (default: the first)")
+    gr.add_argument("-m", "--method", default="ok", choices=["ok", "idw", "nn"],
+                    help="ordinary kriging, inverse distance or nearest neighbour")
+    gr.add_argument("--cell", type=float, default=50.0, help="block size in plan (m)")
+    gr.add_argument("--dz", type=float, default=5.0, help="block height (m)")
+    gr.add_argument("--composite", type=float, default=1.0, help="composite length (m)")
+    gr.add_argument("--density", type=float, default=2.7, help="bulk density (t/m3)")
+    gr.add_argument("--dem", help="ground surface (GeoTIFF, .asc or .hgt)")
+    gr.add_argument("--pit", nargs=3, type=float, metavar=("PRICE", "MINING", "PROCESSING"),
+                    help="ultimate pit of the first grade: price per tonne of metal (per gram for g/t), mining and "
+                         "processing cost per tonne")
+    gr.add_argument("--recovery", type=float, default=0.9)
+    gr.add_argument("--slope", type=float, default=45.0, help="overall pit slope (degrees)")
+    gr.add_argument("-o", "--out", default="grades", help="output folder")
+
+    we = sub.add_parser("well", help="well-construction diagram from the Construction sheet")
+    we.add_argument("data")
+    we.add_argument("-b", "--borehole", help="one borehole (default: every well)")
+    we.add_argument("-o", "--out", default="wells", help="output folder")
+    we.add_argument("-f", "--format", default="pdf", choices=["pdf", "png", "svg"])
+
+    sv = sub.add_parser("survey", help="drillhole paths by minimum curvature: table and figure")
+    sv.add_argument("data")
+    sv.add_argument("-o", "--out", default="survey", help="output folder")
+
     oh = sub.add_parser("openhydro", help="export layers and observation wells as OpenHydro Studio import files")
     oh.add_argument("data")
     oh.add_argument("-o", "--out", default="openhydro_import")
@@ -155,8 +189,8 @@ def main(argv=None) -> int:
     return {"template": _template, "validate": _validate, "striplog": _striplog,
             "legend": _legend, "convert": _convert, "section": _section, "fence": _fence,
             "map": _map, "model": _model, "app": _app, "dxf": _dxf, "kmz": _kmz,
-            "piper": _piper, "stiff": _stiff, "studio": _studio, "openhydro": _openhydro}[a.cmd](a)
-
+            "piper": _piper, "stiff": _stiff, "studio": _studio, "openhydro": _openhydro,
+            "chemistry": _chemistry, "grades": _grades, "well": _well, "survey": _survey}[a.cmd](a)
 
 def _template(a):
     from .io import write_template
@@ -497,6 +531,127 @@ def _stiff(a):
     fig.savefig(out, dpi=200, bbox_inches="tight")
     plt.close(fig)
     print(f"Wrote {out}")
+    return 0
+
+
+def _keep(fig, path, dpi=300):
+    import matplotlib.pyplot as plt
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=dpi, facecolor="white")
+    plt.close(fig)
+    print(f"Wrote {path}")
+
+
+def _chemistry(a):
+    from . import chemplots as cp
+    from . import hydrochem as hc
+    from .io import load_project
+
+    title, df = Path(a.data).stem, None
+    try:
+        project = load_project(a.data)
+        title, df = project.name, project.water_quality
+    except ValueError:
+        pass  # a plain table of samples
+    if df is None or not len(df):
+        df = hc.load_chemistry(a.data)
+    df = hc.with_year(df)
+    if a.by and a.by not in df:
+        print(f"No column '{a.by}' (there are: {', '.join(map(str, df.columns))})", file=sys.stderr)
+        return 2
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for name in cp.DIAGRAMS:
+        try:
+            fig = cp.draw(name, df, by=a.by, title=f"{name}: {title}" if name == "Piper" else None)
+        except ValueError as e:
+            print(f"  {name}: not drawn, {e}")
+            continue
+        _keep(fig, out / f"{_safe(name.split(' (')[0].lower())}.{a.format}", a.dpi)
+    hc.analyse(df).to_csv(out / "results.csv", index=False)
+    print(f"Wrote {out / 'results.csv'}")
+    return 0
+
+
+def _grades(a):
+    from . import gradeplots as gp
+    from .geostat import auto_variogram
+    from .grade_model import assay_composites, build_grade_model, ground_surface
+    from .io import load_project
+
+    project = load_project(a.data)
+    if not project.grade_columns:
+        print("This project has no assays (Assays sheet)", file=sys.stderr)
+        return 2
+    el = [e.strip() for e in a.elements.split(",")] if a.elements else project.grade_columns[:1]
+    dem = None
+    if a.dem:
+        from .dem import load_dem
+
+        dem = load_dem(a.dem)
+    out = Path(a.out)
+    try:
+        vgs = None
+        if a.method == "ok":
+            c = assay_composites(project, el, a.composite)
+            vgs = {e: auto_variogram(c[["x", "y", "z"]].to_numpy(float), c[e].to_numpy(float), c["borehole_id"].to_numpy())[0]
+                   for e in el}
+        gm = build_grade_model(project, el, cell=a.cell, dz=a.dz, method=a.method, composite_len=a.composite,
+                               default_density=a.density, variograms=vgs, dem=dem)
+    except (ValueError, KeyError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    out.mkdir(parents=True, exist_ok=True)
+    print(f"{int(gm.mask.sum()):,} blocks from {len(gm.composites):,} composites")
+    print(f"Wrote {gm.write_csv(out / 'blocks.csv')}")
+    print(f"Wrote {gm.write_vtk(out / 'blocks.vtk')}")
+    for e in el:
+        gm.grade_tonnage(element=e).to_csv(out / f"grade_tonnage_{_safe(e)}.csv", index=False)
+        print(f"Wrote {out / f'grade_tonnage_{_safe(e)}.csv'}")
+        for name in gp.FIGURES:
+            _keep(gp.draw(name, gm, e, project.name), out / f"{_safe(name.lower())}_{_safe(e)}.png", 700)
+    if a.pit:
+        from .pit import optimise
+
+        shell = optimise(gm, el[0], ground_surface(project, gm.x, gm.y, dem), *a.pit, a.recovery, a.slope)
+        _keep(gp.pit_figure(shell, project.name), out / "pit.png", 700)
+        for k, v in shell.summary.items():
+            print(f"  {k}: {v:,.6g}" if isinstance(v, float) else f"  {k}: {v}")
+    print("An estimate from the drilling, not a reported mineral resource.")
+    return 0
+
+
+def _well(a):
+    from .io import load_project
+    from .wellplot import well_figure
+
+    project = load_project(a.data)
+    ids = [a.borehole] if a.borehole else [b.id for b in project if len(b.construction)]
+    if not ids:
+        print("No well construction in this project (Construction sheet)", file=sys.stderr)
+        return 2
+    for bid in ids:
+        try:
+            _keep(well_figure(project.borehole(bid), project.legend, project.name), Path(a.out) / f"{_safe(bid)}_well.{a.format}")
+        except (KeyError, ValueError) as e:
+            print(e.args[0], file=sys.stderr)
+            return 2
+    return 0
+
+
+def _survey(a):
+    from .io import load_project
+    from .survey import survey_figure, trajectory_table
+
+    project = load_project(a.data)
+    try:
+        _keep(survey_figure(project, project.name), Path(a.out) / "survey.png", 700)
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    trajectory_table(project).round(3).to_csv(Path(a.out) / "drillhole_paths.csv", index=False)
+    print(f"Wrote {Path(a.out) / 'drillhole_paths.csv'}")
     return 0
 
 

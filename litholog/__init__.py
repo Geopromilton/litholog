@@ -1,5 +1,5 @@
-"""LithoLog Studio v5.2.0 Enterprise Native x64: Geological borehole logging and 3D modeling."""
-__version__ = '5.2.0'
+"""LithoLog: borehole logs, sections, 3D geology, hydrochemistry and grade models, with a desktop studio."""
+__version__ = '6.0.0'
 
 from .io import load_gms, load_legend, load_project, write_project, write_template
 from .patterns import DEFAULT_LEGEND, Legend, LithType

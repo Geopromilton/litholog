@@ -410,6 +410,185 @@ def tab_model(project, boundary, key, title):
             _download("⬇ Model for ParaView (VTK)", write_vtk(m, _out(key, "model.vtk")))
 
 
+def _figure(make, stem, key, **kw):
+    """Draw a figure, show it and offer it at print quality; a plain note when it cannot be drawn."""
+    import matplotlib.pyplot as plt
+
+    try:
+        fig = make()
+    except ValueError as e:
+        st.info(str(e))
+        return
+    png, pdf = _out(key, stem + ".png"), _out(key, stem + ".pdf")
+    fig.savefig(png, dpi=130, facecolor="white")
+    fig.savefig(pdf, facecolor="white")
+    st.image(str(png), width="stretch")
+    c1, c2 = st.columns(2)
+    with c1:
+        _download("⬇ Figure (PDF)", pdf, "application/pdf", key=stem + "pdf")
+    with c2:
+        if st.button("Prepare a 700 DPI picture", key=stem + "hi"):
+            big = _out(key, stem + "_700dpi.png")
+            fig.savefig(big, dpi=700, facecolor="white")
+            _download("⬇ Figure (PNG, 700 DPI)", big, "image/png", key=stem + "png")
+    plt.close(fig)
+
+
+def _chemistry(project, key, title):
+    from litholog import chemplots as cp
+    from litholog import hydrochem as hc
+
+    c1, c2 = st.columns([1, 3])
+    with c1:
+        up = st.file_uploader("Water samples (CSV or Excel, ions in mg/L)", type=["csv", "xlsx", "xls"], key="chem_up")
+        if up:
+            df = hc.load_chemistry(_save(up, TMP / key / "chem"))
+        else:
+            df = project.water_quality
+            if not len(df):
+                df = hc.load_chemistry(HERE / "data" / "chemistry_sample.csv")
+                st.caption("This project has no WaterQuality sheet: the figures show the sample data of LithoLog.")
+        df = hc.with_year(df)
+        name = st.selectbox("Figure", list(cp.DIAGRAMS))
+        by = st.selectbox("Colour by", hc.group_choices(df))
+    with c2:
+        _figure(lambda: cp.draw(name, df, by=by, title=f"Piper diagram - {title}" if name == "Piper" else None),
+                "chem_" + "".join(ch for ch in name if ch.isalnum()), key)
+    res = hc.analyse(df)
+    st.dataframe(res, width="stretch", height=240)
+    st.download_button("⬇ Results (CSV)", res.to_csv(index=False).encode(), "chemistry_results.csv")
+
+
+def tab_geotech(project, key, title):
+    from litholog.fractures import fracture_figure
+    from litholog.geotech import classify_uscs, correct_spt_n, effective_stress
+    from litholog.survey import survey_figure
+    from litholog.wellplot import well_figure
+
+    what = st.radio("Show", ["Hydrochemistry", "Well construction", "Drillhole survey", "Fractures", "Soil class (USCS)",
+                             "SPT corrections"], horizontal=True, label_visibility="collapsed", key="geo_what")
+    if what == "Hydrochemistry":
+        _chemistry(project, key, title)
+    elif what == "Well construction":
+        bid = st.selectbox("Borehole", project.ids, key="well_id")
+        _figure(lambda: well_figure(project.borehole(bid), project.legend, title), f"well_{bid}", key)
+    elif what == "Drillhole survey":
+        _figure(lambda: survey_figure(project, title), "survey", key)
+    elif what == "Fractures":
+        _figure(lambda: fracture_figure(project, None, title), "fractures", key)
+    elif what == "Soil class (USCS)":
+        a, b, c = st.columns(3)
+        g, s, f = (q.number_input(n, 0.0, 100.0, v) for q, n, v in ((a, "Gravel (%)", 0.0), (b, "Sand (%)", 60.0), (c, "Fines (%)", 40.0)))
+        ll, pl = a.number_input("Liquid limit", 0.0, 200.0, 30.0), b.number_input("Plastic limit", 0.0, 200.0, 18.0)
+        cu, cc = a.number_input("Cu (0 = not known)", 0.0, 1e4, 0.0), b.number_input("Cc (0 = not known)", 0.0, 1e3, 0.0)
+        if abs(g + s + f - 100) > 1:
+            st.info(f"Gravel, sand and fines add up to {g + s + f:g} %, not 100 %.")
+        else:
+            r = classify_uscs(g, s, f, ll=ll, pl=pl, cu=cu or None, cc=cc or None)
+            st.metric(r.code, r.name)
+            st.caption(r.description)
+    else:
+        a, b, c = st.columns(3)
+        n, d = a.number_input("Field N", 1.0, 300.0, 15.0), b.number_input("Test depth (m)", 0.5, 300.0, 5.0)
+        w = c.number_input("Water table (m)", 0.0, 300.0, 100.0)
+        er, dia = a.number_input("Hammer energy (%)", 20.0, 120.0, 60.0), b.number_input("Borehole diameter (mm)", 50.0, 300.0, 100.0)
+        s = effective_stress(d, w)
+        r = correct_spt_n(n, er, d + 1.5, dia, effective_overburden_kpa=s)
+        a.metric("N60", f"{r.n_60:g}")
+        b.metric("(N1)60", f"{r.n1_60:g}")
+        c.metric("Effective overburden (kPa)", f"{s:.0f}")
+        st.caption("Unit weights 18 kN/m3 moist and 20 kN/m3 saturated; rod length = test depth + 1.5 m.")
+
+
+@st.cache_resource(show_spinner="Estimating the block model…")
+def _grades(key, _project, element, method, cell, dz, comp, density):
+    from litholog.geostat import auto_variogram
+    from litholog.grade_model import assay_composites, build_grade_model
+
+    vg = None
+    if method == "ok":
+        c = assay_composites(_project, [element], comp)
+        vg = {element: auto_variogram(c[["x", "y", "z"]].to_numpy(float), c[element].to_numpy(float), c["borehole_id"].to_numpy())[0]}
+    return build_grade_model(_project, [element], cell=cell, dz=dz, method=method, composite_len=comp,
+                             default_density=density, variograms=vg)
+
+
+def tab_mining(project, key, title):
+    from litholog import gradeplots as gp
+    from litholog.grade_model import ground_surface, guess_unit
+    from litholog.pit import optimise
+
+    if not project.grade_columns:
+        st.info("This project has no assays. Fill an Assays sheet: borehole ID, from, to and one column per grade.")
+        return
+    a = project.assays
+    c1, c2 = st.columns([1, 3])
+    with c1:
+        e = st.selectbox("Grade", project.grade_columns)
+        method = st.selectbox("Method", ["ok", "idw", "nn"], format_func={"ok": "Ordinary kriging", "idw": "Inverse distance",
+                                                                         "nn": "Nearest neighbour"}.get)
+        cell = st.number_input("Block size in plan (m)", 1.0, 5000.0, 100.0, 5.0)
+        dz = st.number_input("Block height (m)", 0.5, 500.0, 5.0, 1.0)
+        comp = st.number_input("Composite length (m)", 0.1, 100.0, float((a["to"] - a["from"]).median()), 0.5)
+        dens = st.number_input("Bulk density (t/m3)", 0.5, 8.0, 2.7, 0.05)
+        show = st.selectbox("Show", [*gp.FIGURES, "Ultimate pit"])
+        if show == "Ultimate pit":
+            per = "gram" if guess_unit(e) == "g/t" else "tonne"
+            price = st.number_input(f"Price per {per} of metal", 0.0, 1e9, 0.0)
+            mining = st.number_input("Mining cost per tonne", 0.0, 1e6, 0.0)
+            proc = st.number_input("Processing cost per tonne", 0.0, 1e6, 0.0)
+            rec = st.number_input("Recovery (%)", 1.0, 100.0, 90.0)
+            slope = st.number_input("Overall slope (degrees)", 15.0, 80.0, 45.0)
+    with c2:
+        try:
+            gm = _grades(key, project, e, method, cell, dz, comp, dens)
+        except ValueError as err:
+            st.info(str(err))
+            return
+        if show != "Ultimate pit":
+            _figure(lambda: gp.draw(show, gm, e, title), "grade_" + show.replace(" ", "_") + e, key)
+        elif not price:
+            st.info("Give your own price and costs at the left to find the ultimate pit.")
+        else:
+            shell = optimise(gm, e, ground_surface(project, gm.x, gm.y), price, mining, proc, rec / 100, slope)
+            _figure(lambda: gp.pit_figure(shell, title), "pit", key)
+        st.dataframe(gm.grade_tonnage(element=e), width="stretch", height=240, hide_index=True)
+        _download("⬇ Blocks (CSV)", gm.write_csv(_out(key, "blocks.csv")), "text/csv")
+        st.caption("An estimate from the drilling, not a reported mineral resource.")
+
+
+def tab_export(project, key):
+    from litholog.dxf import export_boreholes_dxf
+    from litholog.io import write_project
+    from litholog.kmz import export_kmz
+    from litholog.openhydro import export_openhydro
+    from litholog.surpac import SurpacString, write_surpac_str
+    from litholog.survey import trajectory_table
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("Data and CAD")
+        _download("⬇ Workbook (Excel)", write_project(project, _out(key, "litholog_data.xlsx")))
+        _download("⬇ Boreholes (AutoCAD DXF)", export_boreholes_dxf(project, _out(key, "boreholes.dxf")))
+        holes = [SurpacString(i, [tuple(p) for p in b.path()], b.id) for i, b in enumerate(project, 1) if pd.notna(b.x) and b.depth > 0]
+        _download("⬇ Drillholes (Surpac .str)", write_surpac_str(_out(key, "boreholes.str"), holes, project.name))
+        st.download_button("⬇ Drillhole paths (CSV)", trajectory_table(project).round(3).to_csv(index=False).encode(),
+                           "drillhole_paths.csv")
+    with c2:
+        st.subheader("Google Earth")
+        crs = st.text_input("Coordinate system of X and Y", project.crs or "", placeholder="e.g. EPSG:32643")
+        try:
+            _download("⬇ Boreholes (KMZ)", export_kmz(project, _out(key, "boreholes.kmz"), crs or None))
+        except Exception as e:  # noqa: BLE001 - no or wrong coordinate system: say what is needed
+            st.info(str(e))
+        st.subheader("OpenHydro Studio")
+        try:
+            for kind, p in export_openhydro(project, _out(key, "openhydro")).items():
+                _download(f"⬇ {str(kind).capitalize()}", p, key=f"oh_{kind}")
+        except ValueError as e:
+            st.info(str(e))
+
+
 def tab_help():
     st.markdown(f"""
 ### Getting started
@@ -426,6 +605,10 @@ def tab_help():
 * **Fence** - 3D fence diagram joining neighbouring holes.
 * **Maps** - contour maps (ground, top/base/depth/thickness of a unit, water table) with grids for GIS.
 * **3D model** - smooth lithology solids, volumes and groundwater storage.
+* **Geotech & Hydrochem** - Piper, Durov, Gibbs, water-quality indices and more, well construction,
+  drillhole survey, fractures, soil class and SPT corrections.
+* **Mining & Resources** - grade block model, grade-tonnage, swath plots, variogram and ultimate pit.
+* **Export Studio** - Excel, AutoCAD, Surpac, Google Earth and OpenHydro Studio files.
 
 Correlation and interpolation between boreholes are interpretations: check them against your
 geological knowledge. LithoLog v{litholog.__version__} · MIT licence.
@@ -449,6 +632,9 @@ def main():
         "Fence": lambda: tab_fence(project, key, title),
         "Maps": lambda: tab_maps(project, boundary, key, title),
         "3D model": lambda: tab_model(project, boundary, key, title),
+        "Geotech & Hydrochem": lambda: tab_geotech(project, key, title),
+        "Mining & Resources": lambda: tab_mining(project, key, title),
+        "Export Studio": lambda: tab_export(project, key),
         "Help": tab_help,
     }
     page = st.radio("Page", list(pages), horizontal=True, label_visibility="collapsed", key="page")

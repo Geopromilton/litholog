@@ -15,18 +15,10 @@ namespace LithoLogStudio
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
                 string venvPython = Path.Combine(baseDir, ".venv", "Scripts", "python.exe");
                 string venvPythonW = Path.Combine(baseDir, ".venv", "Scripts", "pythonw.exe");
-                string pythonExe = File.Exists(venvPython) ? venvPython : (File.Exists(venvPythonW) ? venvPythonW : "python.exe");
-                string desktopScript = Path.Combine(baseDir, "litholog", "gui.py");
-
-                if (!File.Exists(desktopScript))
-                {
-                    MessageBox.Show("Cannot locate litholog\\gui.py in " + baseDir, "LithoLog Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
-
+                string pythonExe = File.Exists(venvPythonW) ? venvPythonW : (File.Exists(venvPython) ? venvPython : "pythonw.exe");
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = pythonExe;
-                psi.Arguments = string.Format("\"{0}\"", desktopScript);
+                psi.Arguments = "-m litholog.studio";
                 psi.WorkingDirectory = baseDir;
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;

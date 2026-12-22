@@ -8,8 +8,8 @@ dynamic = ["version"]
 description = "Borehole strip logs, cross-sections, fence diagrams, 3D lithology and aquifer models, with a desktop studio"
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.9"
-dependencies = ["numpy", "pandas", "matplotlib>=3.5", "openpyxl", "scipy", "pyshp", "pyproj", "scikit-image", "plotly", "kaleido"]
+requires-python = ">=3.10"
+dependencies = ["numpy", "pandas", "matplotlib>=3.5", "openpyxl", "scipy", "pyshp", "pyproj", "scikit-image", "tifffile", "pillow", "plotly", "kaleido"]
 keywords = ["borehole", "lithology", "hydrogeology", "geology", "strip log", "well log"]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -19,7 +19,7 @@ classifiers = [
 
 [project.optional-dependencies]
 # Desktop studio (Qt + VTK)
-gui = ["PySide6", "pyvista", "pyvistaqt"]
+gui = ["PySide6", "pyvista", "pyvistaqt", "qtawesome"]
 # Browser app
 app = ["streamlit>=1.50"]
 dev = ["pytest", "streamlit>=1.50"]
