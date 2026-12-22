@@ -93,7 +93,7 @@ class Variogram:
     def label(self) -> str:
         r = [self.major_range, self.semi_major_range or self.major_range,
              self.minor_range or self.semi_major_range or self.major_range]
-        return (f"{self.kind}, nugget {self.nugget:.3g}, sill {self.sill:.3g}, ranges "
+        return (f"{self.kind}, nugget {self.nugget if self.nugget > 1e-4 * self.sill else 0:.3g}, sill {self.sill:.3g}, ranges "
                 + " x ".join(f"{v:.0f}" for v in r) + " m")
 
 

@@ -114,6 +114,7 @@ def box_limits(df: pd.DataFrame, title: str = "Concentrations against drinking-w
 
 def _index_figure(df, by, value, edges, names, colors, title, xlabel, right=None, note=""):
     """Left: the index per sample (up to 40) or class shares by group. Right: ``right(ax)`` or the shares."""
+    from matplotlib.colors import to_rgb
     from matplotlib.patches import Patch
 
     v = np.asarray(value, float)
@@ -132,7 +133,9 @@ def _index_figure(df, by, value, edges, names, colors, title, xlabel, right=None
         ax.set_ylim(-0.7, len(order) - 0.3)
         top = max(v[good].max() * 1.12, edges[0] * 1.05)
         for i, j in enumerate(order):
-            ax.text(v[j] + top * 0.01, i, f"{v[j]:.0f}", va="center", fontsize=7.5)
+            dark = sum(w * c for w, c in zip((0.3, 0.59, 0.11), to_rgb(colors[cls[j]]))) < 0.5
+            ax.text(v[j] - top * 0.01, i, f"{v[j]:.0f}", va="center", ha="right", fontsize=7.5,
+                    color="white" if dark else "black")
         for e in edges:
             if e < top:
                 ax.axvline(e, color="#666666", lw=0.7, ls=":", zorder=0)

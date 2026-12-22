@@ -195,7 +195,10 @@ def survey_figure(project, title: str = ""):
             x0, y0 = g["x"].iloc[0], g["y"].iloc[0]
             axes[0].plot(x0 + (g["x"] - x0) * mag, y0 + (g["y"] - y0) * mag, color=col, lw=1.8)
             axes[0].plot(x0, y0, "o", ms=4, color="black", zorder=4)
-            axes[0].annotate(bid, (x0, y0), xytext=(-4, -4), textcoords="offset points", ha="right", va="top", fontsize=8,
+            dx, dy = g["x"].iloc[-1] - x0, g["y"].iloc[-1] - y0       # the name goes where the path does not
+            axes[0].annotate(bid, (x0, y0), xytext=(0, -6 if dy >= 0 else 6), textcoords="offset points",
+                             ha="center" if abs(dy) > abs(dx) else "right" if dx > 0 else "left",
+                             va="top" if dy >= 0 else "bottom", fontsize=8,
                              path_effects=halo())
             axes[1].plot(g["offset"], g["tvd"], color=col, lw=1.3)
         far = ends["offset"].idxmax()

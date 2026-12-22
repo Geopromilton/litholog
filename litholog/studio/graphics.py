@@ -1,7 +1,7 @@
 """Make sure Windows has the OpenGL that the 3D view needs.
 
 VTK needs OpenGL 3.2. A PC without a graphics driver, some virtual machines and some remote-desktop sessions
-offer only Microsoft's OpenGL 1.1, and VTK then ends the program without a message. Here the version is asked
+offer only Microsoft's OpenGL 1.1. Qt then turns to its own renderer, VTK does not, and the program ends without a message. Here the version is asked
 first. Where it is too old the program starts itself again with the software renderer (Mesa) that comes with
 Qt: slower, but every tool works. ``--software-graphics`` asks for it directly.
 """
@@ -104,7 +104,9 @@ def prepare(argv: list[str], note=lambda text: None, script: list[str] | None = 
         import ctypes
 
         ctypes.WinDLL(str(lib))          # loaded first, so VTK gets this one
-        os.environ["QT_OPENGL"] = "software"
+        # Qt would otherwise load its own copy under another name, and a context made by one copy
+        # crashes the other. "desktop" makes Qt ask for opengl32.dll, which is now this one.
+        os.environ["QT_OPENGL"] = "desktop"
         note(f"software graphics: {lib}")
         return None
     try:

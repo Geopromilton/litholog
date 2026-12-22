@@ -64,7 +64,26 @@ def set_mode(mode: str = 'dark'):
 set_mode('dark')
 
 
+def _marks() -> dict:
+    """Small pictures for the style sheet (tick and arrows) in the colours of the theme."""
+    from ..paths import app_data_dir
+
+    folder = app_data_dir() / "marks"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = {}
+    for key, name, colour in (("check", "mdi6.check-bold", ON_ACCENT), ("up", "mdi6.chevron-up", TEXT_DIM),
+                              ("down", "mdi6.chevron-down", TEXT_DIM)):
+        f = folder / f"{key}_{MODE}.png"
+        try:
+            icon(name, color=colour).pixmap(32, 32).save(str(f))
+        except Exception:  # noqa: BLE001 - without the icon font the boxes are only filled
+            pass
+        out[key] = '"' + f.as_posix() + '"'
+    return out
+
+
 def qss() -> str:
+    marks = _marks()
     return f"""
 * {{ font-family: 'Inter', 'Segoe UI', 'DejaVu Sans', sans-serif; font-size: 9.5pt; color: {TEXT}; }}
 QMainWindow, QWidget {{ background: {BG}; }}
@@ -81,10 +100,21 @@ QToolTip {{ background: {PANEL_2}; color: {TEXT}; border: 1px solid {BORDER}; pa
 #RibbonGroup {{ background: transparent; border-right: 1px solid {BORDER}; }}
 #RibbonGroupTitle {{ color: {TEXT_DIM}; font-size: 8pt; }}
 #Ribbon QToolButton {{ background: transparent; border: 1px solid transparent; border-radius: 6px;
-                       padding: 4px 8px; color: {TEXT}; font-size: 9pt; }}
+                       padding: 3px 5px 4px 5px; color: {TEXT}; font-size: 9pt; }}
+#RibbonArea {{ background: {PANEL}; border: none; }}
+#RibbonArea QScrollBar:horizontal {{ height: 6px; }}
 #Ribbon QToolButton:hover {{ background: {PANEL_2}; border-color: {BORDER}; }}
 #Ribbon QToolButton:pressed, #Ribbon QToolButton:checked {{ background: {SELECT}; border-color: {ACCENT}; }}
 #AppBadge {{ color: {ACCENT}; font-size: 13pt; font-weight: 700; padding: 0 14px; }}
+
+/* Start page */
+#StartPage, #StartInner {{ background: {BG}; border: none; }}
+#StartName {{ font-size: 24pt; font-weight: 700; color: {TEXT}; }}
+#StartTitle {{ font-size: 12pt; font-weight: 600; color: {TEXT}; }}
+#StartCard {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 10px; text-align: left; }}
+#StartCard:hover, #StartCard:focus {{ border-color: {ACCENT}; background: {PANEL_2}; }}
+#StartRecent {{ background: transparent; border: none; text-align: left; padding: 5px 8px; color: {TEXT}; }}
+#StartRecent:hover {{ background: {PANEL_2}; border-radius: 6px; }}
 
 /* Docks */
 QDockWidget {{ titlebar-close-icon: none; }}
@@ -113,7 +143,18 @@ QPushButton {{ background: {PANEL_2}; border: 1px solid {BORDER}; border-radius:
 QPushButton:hover {{ border-color: {ACCENT}; }}
 QPushButton#Primary {{ background: {ACCENT}; color: {ON_ACCENT}; border: none; font-weight: 700; }}
 QPushButton#Primary:hover {{ background: {ACCENT_2}; }}
-QCheckBox::indicator, QRadioButton::indicator {{ width: 15px; height: 15px; }}
+QCheckBox::indicator, QTreeView::indicator, QGroupBox::indicator {{ width: 13px; height: 13px;
+    border: 1px solid {TEXT_DIM}; border-radius: 3px; background: {PANEL_2}; }}
+QCheckBox::indicator:checked, QTreeView::indicator:checked, QGroupBox::indicator:checked {{ background: {ACCENT};
+    border-color: {ACCENT}; image: url({marks['check']}); }}
+QCheckBox::indicator:disabled {{ border-color: {BORDER}; background: {BG}; }}
+QCheckBox:disabled {{ color: {TEXT_DIM}; }}
+QTreeView::indicator:indeterminate {{ background: {ACCENT}; border-color: {ACCENT}; }}
+QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::down-button {{ width: 18px;
+    border: none; background: transparent; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url({marks['up']}); width: 11px; height: 11px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QComboBox::down-arrow {{ image: url({marks['down']}); width: 11px; height: 11px; }}
+QComboBox::drop-down {{ width: 20px; border: none; }}
 QSlider::groove:horizontal {{ height: 4px; background: {BORDER}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ background: {ACCENT}; width: 14px; margin: -6px 0; border-radius: 7px; }}
 QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QScrollArea,
     QSizePolicy,
     QTabWidget,
     QToolButton,
@@ -44,7 +45,7 @@ class Ribbon(QWidget):
         self.tabs.setObjectName("Ribbon")
         self.tabs.setCornerWidget(badge, Qt.TopLeftCorner)
         lay.addWidget(self.tabs)
-        self.setFixedHeight(122)
+        self.setFixedHeight(134)
         self.buttons = {}
         self._icons = {}
 
@@ -60,11 +61,25 @@ class Ribbon(QWidget):
         h.setContentsMargins(6, 4, 6, 2)
         h.setSpacing(0)
         h.addStretch(1)
-        self.tabs.addTab(w, title.upper())
+        area = QScrollArea()          # a narrow window scrolls the ribbon instead of cutting its labels
+        area.setObjectName("RibbonArea")
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        area.setWidget(w)
+        self.tabs.addTab(area, title.upper())
         return w
 
-    def group(self, page: QWidget, title: str, items: list) -> QFrame:
-        """items: [(key, icon_name, text, callback, checkable)]"""
+    @staticmethod
+    def _two_lines(text: str) -> str:
+        """Break a long label at the space nearest its middle."""
+        if "\n" in text or len(text) < 10 or " " not in text:
+            return text
+        cut = min((i for i, ch in enumerate(text) if ch == " "), key=lambda i: abs(i - len(text) / 2))
+        return text[:cut] + "\n" + text[cut + 1:]
+
+    def group(self, page: QWidget, title: str, items: list, compact: bool = False) -> QFrame:
+        """items: [(key, icon_name, text, callback, checkable)]; ``compact`` shows icons with the text as a tip."""
         g = QFrame()
         g.setObjectName("RibbonGroup")
         v = QVBoxLayout(g)
@@ -77,11 +92,12 @@ class Ribbon(QWidget):
             b = QToolButton()
             b.setIcon(theme.icon(icon_name))
             b.setIconSize(b.iconSize() * 1.6)
-            b.setText(text)
-            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            b.setText(self._two_lines(text).replace("&", "&&"))
+            b.setToolTip(text.replace("-\n", "").replace("\n", " "))
+            b.setToolButtonStyle(Qt.ToolButtonIconOnly if compact else Qt.ToolButtonTextUnderIcon)
             b.setCheckable(bool(checkable))
-            b.setMinimumWidth(64)
-            b.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+            b.setMinimumWidth(30 if compact else 56)
+            b.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Expanding)
             if cb and checkable:
                 b.clicked.connect(lambda on, f=cb: f(on))
             elif cb:

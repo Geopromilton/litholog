@@ -59,6 +59,7 @@ from .gradedoc import GradeDoc
 from .logo import app_icon
 from .mining import MiningTools
 from .output import OutputTools
+from .startpage import StartPage, remember
 from .viewer3d import Viewer3D
 from .widgets import FigureDoc, Job, Ribbon
 
@@ -214,7 +215,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             ("comp", "mdi6.chart-bar", "Compositing",  self.dialog_composite, False),
             ("pit", "mdi6.stairs-down", "Ultimate\npit",  self.dialog_pit, False),
         ])
-        r.group(md, "Views", [
+        r.group(md, "Look from", [
             ("v_iso", "mdi6.axis-arrow", "Oblique",  lambda: self.view("iso_sw"), False),
             ("v_ne", "mdi6.rotate-3d-variant", "Oblique NE",  lambda: self.view("iso_ne"), False),
             ("v_top", "mdi6.arrow-collapse-down", "Top",  lambda: self.view("top"), False),
@@ -222,7 +223,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             ("v_back", "mdi6.arrow-down-bold-box-outline", "Back",  lambda: self.view("back"), False),
             ("v_left", "mdi6.arrow-right-bold-box-outline", "Left",  lambda: self.view("left"), False),
             ("v_right", "mdi6.arrow-left-bold-box-outline", "Right",  lambda: self.view("right"), False),
-        ])
+        ], compact=True)
         r.group(md, "Tools", [
             ("clip", "mdi6.content-cut", "Cut plane",  self.toggle_clip, True),
             ("units", "mdi6.cube-outline", "Show\nunits",  self.show_units, False),
@@ -327,7 +328,17 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             "Mining": "mdi6.chart-areaspline",
         }
         
+        self.start = StartPage([
+            ("mdi6.school-outline", "Tutorial project", "A synthetic site of 16 boreholes to try every tool", self.open_demo),
+            ("mdi6.folder-open-outline", "Open borehole data", "Excel workbook, AGS4, CSV folder or GMS text", self.open_data),
+            ("mdi6.folder-star-outline", "Open a project", "A .litholog file with your data, model and colours", self.open_project),
+            ("mdi6.microsoft-excel", "New workbook", "An empty template with example rows to fill in", self.new_workbook),
+        ])
+        self.start.open_recent.connect(self.open_path)
+        self._doc_icons["Start"] = "mdi6.home-outline"
+
         for name, w in [
+            ("Start", self.start),
             ("3D Model", self.viewer),
             ("Strip Log", self.doc_log),
             ("Wells and Survey", self.doc_well),
@@ -661,6 +672,22 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
                 path = str(Path(path).parent)      # one CSV per sheet: the folder is the data set
             self.load(path)
 
+    def open_path(self, path):
+        """A project or a borehole data file."""
+        if self._may_close():
+            if str(path).lower().endswith((".litholog", ".llproj")):
+                self.load_project_file(path)
+            else:
+                self.load(path)
+
+    def new_workbook(self):
+        from ..io import write_template
+
+        fn = self._ask("New workbook", "my_site.xlsx", "Excel workbook (*.xlsx)")
+        if fn:
+            write_template(fn)
+            self._saved(f"{fn}. Fill in the sheets, then open it with Home, Open data.")
+
     def open_demo(self):
         if self._may_close():
             self.load(DEMO, name="Tutorial project (synthetic)", files={"boundary": TUTORIAL / "boundary.kml",
@@ -694,6 +721,11 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             self._reset()
             self.project = p
             self.project_path = None
+            if doc is None and Path(path) != Path(DEMO):
+                remember(path)
+            self.docs.setTabVisible(self.docs.indexOf(self.start), False)
+            if self.docs.currentWidget() is self.start:
+                self.docs.setCurrentWidget(self.viewer)
             self.data_path, self.legend_path = str(path), str(legend) if legend else None
             for k, obj in got.items():
                 setattr(self, k, obj)
@@ -846,6 +878,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         def after():
             self.project_path = str(path)
             self._saved_key = self._state_key()
+            remember(path)
         self.load(doc["data"], legend=doc.get("legend"), name=doc.get("name"),
                   files={k: doc.get(k) for k in ("boundary", "dem", "constraints", "wells")}, doc=doc, after=after)
 

@@ -129,7 +129,7 @@ def optimise(model, element: str, ground: np.ndarray, price: float, mining_cost:
         mined[rock] = take[:n]
     ore = mined & process
     t_ore, t_all = float(tonnes[ore].sum()), float(tonnes[mined].sum())
-    summary = {"ore_tonnes": t_ore, "waste_tonnes": t_all - t_ore,
+    summary = {"element": element, "ore_tonnes": t_ore, "waste_tonnes": t_all - t_ore,
                "strip_ratio": (t_all - t_ore) / t_ore if t_ore else float("nan"),
                "mean_grade": float((tonnes[ore] * g[ore]).sum() / t_ore) if t_ore else 0.0,
                "value": float(value[mined].sum()), "blocks": int(mined.sum()),

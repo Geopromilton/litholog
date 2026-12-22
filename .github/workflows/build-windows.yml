@@ -28,6 +28,17 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[gui]" qtawesome pyinstaller
 
+      - name: Self-check from source
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          python litholog_studio_entry.py --self-check self_check_source.txt
+          $code = $LASTEXITCODE
+          Get-Content "$env:LOCALAPPDATA\LithoLog Studio\studio_debug.log" -ErrorAction SilentlyContinue
+          if (Test-Path self_check_source.txt.trace) { Get-Content self_check_source.txt.trace }
+          if (Test-Path self_check_source.txt) { Get-Content self_check_source.txt }
+          if ($code -ne 0) { throw "Self-check from source failed ($code)" }
+
       - name: Build executable
         run: python -m PyInstaller --noconfirm --clean --workpath build_exe --distpath dist LithoLogStudio.spec
 

@@ -82,6 +82,7 @@ class Viewer3D(QWidget):
         self.show_axes_grid = True
         self.look = dict(DEFAULT_LOOK)
         self.label_size, self.axis_size = 13, 11
+        self._print = 1.0         # how much larger than the screen a picture is being drawn
         self.scene_state = {}     # (kind, key) -> {visible, color, opacity, width}; survives a redraw
         self.actors = {}          # (kind, key) -> [actor, ...]
         self.unit_opacity = {}
@@ -123,6 +124,7 @@ class Viewer3D(QWidget):
         self.legend.update()
         if self.bounds is not None:
             self._axes()
+            self._labels()
         if render if render_now is None else render_now:
             self.plotter.render()
 
@@ -398,7 +400,8 @@ class Viewer3D(QWidget):
         if not tags or not getattr(self, "_want_labels", True):
             return
         self.plotter.add_point_labels(np.array([t[1] for t in tags]), [t[0] for t in tags], name="borehole_labels",
-                                      point_size=0, font_size=self.label_size, text_color=self._ink(), shape=None,
+                                      point_size=0, font_size=self.label_size,
+                                      font_family="times" if self._print > 1 else None, text_color=self._ink(), shape=None,
                                       always_visible=True, show_points=False, reset_camera=False, render=False)
 
     def set_borehole_visible(self, bid, visible):
@@ -543,7 +546,7 @@ class Viewer3D(QWidget):
         pos, up = VIEW_DIRS[name]
         self.plotter.view_vector(pos, viewup=up)
         self.plotter.reset_camera(render=False)
-        self.plotter.camera.zoom(1.2)
+        self.plotter.camera.zoom(1.08 if self.show_axes_grid else 1.2)      # room for the numbers of the axes
         if render:
             self.plotter.render()
 
@@ -554,10 +557,23 @@ class Viewer3D(QWidget):
         lims, counts = zip(*(_round_limits(*self.bounds[k:k + 2], n) for k, n in ((0, 5), (2, 5), (4, 3))))
         b = np.ravel(lims)
         w = self.world([[b[0], b[2], b[4]], [b[1], b[3], b[5]]])
-        self.plotter.show_bounds(bounds=(w[0, 0], w[1, 0], w[0, 1], w[1, 1], w[0, 2], w[1, 2]), axes_ranges=list(b),
-                                 xtitle="Easting (m)", ytitle="Northing (m)", ztitle="Elevation (m)", grid="back",
-                                 location="outer", color=self._ink(), font_size=self.axis_size, fmt="%.0f",
-                                 n_xlabels=counts[0], n_ylabels=counts[1], n_zlabels=counts[2], use_3d_text=False, render=False)
+        axes = self.plotter.show_bounds(bounds=(w[0, 0], w[1, 0], w[0, 1], w[1, 1], w[0, 2], w[1, 2]), axes_ranges=list(b),
+                                        xtitle="Easting (m)", ytitle="Northing (m)", ztitle="Elevation (m)", grid="back",
+                                        location="outer", color=self._ink(), font_size=self.axis_size, fmt="%.0f",
+                                        font_family="times" if self._print > 1 else None, n_xlabels=counts[0], n_ylabels=counts[1], n_zlabels=counts[2], use_3d_text=False,
+                                        render=False)
+        # Easting and northing meet at a corner of the box: only the northing is written there.
+        from vtkmodules.vtkCommonCore import vtkStringArray
+
+        names = vtkStringArray()
+        ticks = np.linspace(b[0], b[1], counts[0])
+        for i, v in enumerate(ticks):
+            names.InsertNextValue(f"{v:.0f}" if 0 < i < len(ticks) - 1 else "")
+        axes.SetAxisLabels(0, names)
+        if self._print > 1:             # a large picture: numbers and titles keep their distance
+            axes.SetLabelOffset(axes.GetLabelOffset() * self._print)
+            far = axes.GetTitleOffset()
+            axes.SetTitleOffset([d * self._print * 1.6 for d in far] if isinstance(far, (tuple, list)) else far * self._print * 1.6)
 
     def set_axes_grid(self, on: bool):
         self.show_axes_grid = bool(on)
@@ -632,7 +648,8 @@ class Viewer3D(QWidget):
         self.plotter.clear_plane_widgets()
         self.plotter.render()
 
-    def screenshot(self, path, width_mm: float | None = None, dpi: int = 300, text_pt: float = 9, view: str | None = None):
+    def screenshot(self, path, width_mm: float | None = None, dpi: int = 300, text_pt: float = 9, view: str | None = None,
+                   legend: bool = True):
         """Save the scene. With ``width_mm`` the picture has exactly that width at ``dpi`` and labels of ``text_pt``."""
         from PIL import Image
 
@@ -640,6 +657,8 @@ class Viewer3D(QWidget):
             px = int(round(width_mm / 25.4 * dpi))
             shown = min(px, 8000)          # larger than most graphics cards can draw: enlarged afterwards
             img = Image.fromarray(self._render(shown, text_pt / 72 * dpi * shown / px, view))
+            if legend and self.legend.items and self.legend.enabled_bar:
+                img = self._with_legend(img, width_mm / 25.4, text_pt)
             if shown != px:
                 img = img.resize((px, round(px * img.height / img.width)), Image.LANCZOS)
         else:
@@ -651,6 +670,32 @@ class Viewer3D(QWidget):
         img.save(path, dpi=(dpi, dpi), **kw)
         return img.size
 
+    def _with_legend(self, img, width_in: float, text_pt: float):
+        """The picture with the units in it and their colours in a row below."""
+        import matplotlib.pyplot as plt
+        from matplotlib.patches import Patch
+        from PIL import Image
+
+        from ..style import publication_style
+
+        shown = [it for it in self.legend.items if getattr(it, "visible", True)]
+        if not shown:
+            return img
+        paper = "#%02x%02x%02x" % img.convert("RGB").getpixel((2, img.height - 3))
+        with publication_style():
+            cols = 3 if width_in > 5 else 2
+            high = (0.2 + 0.021 * text_pt * -(-len(shown) // cols))
+            fig = plt.figure(figsize=(width_in, high), dpi=img.width / width_in, facecolor=paper)
+            fig.legend(handles=[Patch(fc=it.color, ec="black", lw=0.5, label=it.name) for it in shown], loc="center",
+                       ncols=cols, frameon=False, fontsize=text_pt, labelcolor=self._ink())
+            fig.canvas.draw()
+            strip = Image.fromarray(np.asarray(fig.canvas.buffer_rgba())).convert("RGB")
+            plt.close(fig)
+        out = Image.new("RGB", (img.width, img.height + strip.height), paper)
+        out.paste(img, (0, 0))
+        out.paste(strip.resize((img.width, strip.height)), (0, img.height))
+        return out
+
     def _render(self, width: int, text_px: float, view: str | None = None):
         """The scene drawn again off screen, ``width`` pixels wide, with text and lines to match."""
         screen, sizes = self.plotter, (self.label_size, self.axis_size)
@@ -658,7 +703,8 @@ class Viewer3D(QWidget):
         k = width / w
         big = pv.Plotter(off_screen=True, window_size=(width, max(1, round(h * k))), lighting="none")
         try:
-            self.plotter, self.label_size, self.axis_size = big, max(6, round(text_px)), max(6, round(text_px * 0.75))
+            self.plotter, self.label_size, self.axis_size = big, max(6, round(text_px)), max(6, round(text_px * 0.8))
+            self._print = max(k, 1.001)
             try:
                 big.enable_anti_aliasing("msaa", multi_samples=4)
             except Exception:  # noqa: BLE001 - some drivers have none
@@ -681,7 +727,7 @@ class Viewer3D(QWidget):
                         b.texture = t
                     big.add_actor(b, reset_camera=False, render=False)
                     if kind in bars:
-                        big.add_scalar_bar(mapper=m, **dict(_bar(bars[kind]), color=self._ink(), title_font_size=round(text_px),
+                        big.add_scalar_bar(mapper=m, **dict(_bar(bars[kind]), color=self._ink(), font_family="times", title_font_size=round(text_px),
                                                             label_font_size=round(text_px * 0.9)))
             self._axes()
             self._labels()
@@ -695,4 +741,5 @@ class Viewer3D(QWidget):
             return big.screenshot(return_img=True)
         finally:
             self.plotter, (self.label_size, self.axis_size) = screen, sizes
+            self._print = 1.0
             big.close()

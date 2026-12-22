@@ -17,7 +17,7 @@ from . import __version__  # noqa: E402
 from .correlate import panel, units  # noqa: E402
 from .patterns import Legend  # noqa: E402
 from .project import Project  # noqa: E402
-from .style import paper  # noqa: E402
+from .style import halo, paper  # noqa: E402
 
 ACCENT = "#1F3A5F"
 
@@ -105,10 +105,12 @@ def fence_figure(project: Project, edges, legend: Legend | None = None, ve: floa
             stick_colors.append("#111111")
     ax.add_collection3d(Line3DCollection(sticks, colors=stick_colors, linewidths=1.2))
     if labels:
+        lift = 0.04 * max(np.ptp([z for i in ids for u in us[i] for z in (u.top, u.bot)]), 1)
         for i in ids:
             bh = holes[i]
             if us[i]:
-                ax.text(bh.x, bh.y, us[i][0].top, f" {i}", fontsize=5.5, color="#111111", zorder=10)
+                ax.text(bh.x, bh.y, us[i][0].top + lift, i, fontsize=5.5, color="#111111", zorder=1000,
+                        ha="center", va="bottom", path_effects=halo(1.6))
 
     xs = [holes[i].x for i in ids]
     ys = [holes[i].y for i in ids]
@@ -116,6 +118,7 @@ def fence_figure(project: Project, edges, legend: Legend | None = None, ve: floa
     ax.set_xlim(min(xs), max(xs))
     ax.set_ylim(min(ys), max(ys))
     ax.set_zlim(min(zs), max(zs))
+    ax.margins(0)
     xr, yr, zr = max(xs) - min(xs) or 1, max(ys) - min(ys) or 1, max(zs) - min(zs) or 1
     if ve is None:  # make the vertical ~ 35 % of the larger horizontal extent
         ve = max(1.0, round(0.35 * max(xr, yr) / zr))
@@ -125,7 +128,8 @@ def fence_figure(project: Project, edges, legend: Legend | None = None, ve: floa
     ax.ticklabel_format(useOffset=False, style="plain")
     ax.set_xlabel("Easting / X (m)", fontsize=7, labelpad=6)
     ax.set_ylabel("Northing / Y (m)", fontsize=7, labelpad=6)
-    ax.set_zlabel("Elevation (m)", fontsize=7, labelpad=2)
+    ax.set_zlabel("Elevation (m)", fontsize=7, labelpad=5)
+    ax.tick_params(axis="z", pad=3)
     for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
         axis.pane.set_facecolor((0.97, 0.97, 0.97, 1))
         axis._axinfo["grid"]["color"] = (0.85, 0.85, 0.85, 1)

@@ -18,7 +18,7 @@ from . import __version__  # noqa: E402
 from .correlate import panel, units  # noqa: E402
 from .patterns import Legend, draw_interval, draw_polygon  # noqa: E402
 from .project import Project  # noqa: E402
-from .style import banner, paper  # noqa: E402
+from .style import banner, halo, paper  # noqa: E402
 
 INK = "#1E1E1E"
 ACCENT = "#1F3A5F"
@@ -296,14 +296,18 @@ def _location_map(project, line, ax):
     ax.scatter(sel["x"], sel["y"], s=12, color="#C0392B", zorder=4, lw=0)
     start = line.name.split("-")[0].strip() or "A"
     end = line.name.split("-")[-1].strip() if "-" in line.name else "A'"
-    ax.annotate(start, v[0], xytext=(-4, 3), textcoords="offset points", fontsize=8,
-                fontweight="bold", color="#C0392B", ha="right")
-    ax.annotate(end, v[-1], xytext=(4, 3), textcoords="offset points", fontsize=8,
-                fontweight="bold", color="#C0392B")
+    away = v[[0, -1]] - v[[-1, 0]]
+    away = away / np.maximum(np.hypot(*away.T)[:, None], 1e-9)          # each letter beyond its end of the line
+    for text, at, d in ((start, v[0], away[0]), (end, v[-1], away[1])):
+        ax.annotate(text, at, xytext=tuple(9 * d), textcoords="offset points", fontsize=8,
+                    fontweight="bold", color="#C0392B", ha="center", va="center", path_effects=halo())
     if len(ids) <= 12:
+        side = np.array([-away[1][1], away[1][0]])                       # names to one side of the line
+        side = side if side[0] >= 0 else -side
         for _, r in sel.iterrows():
-            ax.annotate(r["borehole_id"], (r["x"], r["y"]), xytext=(3, -6), textcoords="offset points",
-                        fontsize=5, color="#444444")
+            ax.annotate(r["borehole_id"], (r["x"], r["y"]), xytext=tuple(4 * side), textcoords="offset points",
+                        fontsize=5, color="#444444", ha="left", va="center", path_effects=halo(1.5))
+    ax.margins(0.16)
     ax.set_aspect("equal", adjustable="datalim")
     ax.tick_params(labelsize=5)
     ax.ticklabel_format(useOffset=False, style="plain")
@@ -311,8 +315,8 @@ def _location_map(project, line, ax):
         lbl.set_rotation(30)
     ax.set_title("Location plan", fontsize=7.5, fontweight="bold", loc="left")
     ax.grid(True, color="#EEEEEE", lw=0.3)
-    ax.annotate("N", xy=(0.93, 0.95), xytext=(0.93, 0.8), xycoords="axes fraction",
-                arrowprops=dict(arrowstyle="-|>", color=INK, lw=0.8), ha="center", fontsize=7,
+    ax.annotate("N", xy=(0.95, 1.17), xytext=(0.95, 1.03), xycoords="axes fraction", annotation_clip=False,
+                arrowprops=dict(arrowstyle="-|>", color=INK, lw=0.8), ha="center", va="bottom", fontsize=7,
                 fontweight="bold")
 
 

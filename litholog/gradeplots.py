@@ -109,16 +109,17 @@ def swath_figure(gm: GradeBlockModel, element: str, title: str = "", bins: int =
         ax.set_zorder(ax2.get_zorder() + 1)
         ax.patch.set_visible(False)
         ax.plot(mid, t["block_grade"], color=BLUE, lw=1.8, label="Blocks")
-        ax.plot(mid, t["composite_grade"], color=RED, lw=1.1, marker="o", ms=4, mec="white", mew=0.5,
+        has = t["composite_grade"].notna()
+        ax.plot(mid[has], t.loc[has, "composite_grade"], color=RED, lw=1.1, marker="o", ms=4, mec="white", mew=0.5,
                 label="Composites, declustered")
         ax.set_xlabel(name)
         ax.set_ylabel(f"Grade ({unit})")
-        ax.set_ylim(bottom=0)
+        ax.set_ylim(0, 1.12 * np.nanmax([t["block_grade"].max(), t["composite_grade"].max()]))
         ax.ticklabel_format(style="plain", useOffset=False)
-        ax.locator_params(axis="x", nbins=5)
+        ax.locator_params(axis="x", nbins=4)
         ax.set_xlim(t["from"].min(), t["to"].max())
         if k == 0:
-            ax.legend(frameon=False, fontsize=9)
+            fig.legend(*ax.get_legend_handles_labels(), loc="outside lower center", ncols=2, frameon=False, fontsize=10)
         _finish(ax, k, {"x": "West to east", "y": "South to north", "z": "Bottom to top"}[axis], "y")
     ax = axes[1, 1]
     m = gm.check_means(element)
@@ -162,7 +163,7 @@ def variogram_figure(comps: pd.DataFrame, element: str, variogram=None, title: s
         draw(axes[0, 1], n, rng, c)
     for k, ax in enumerate(axes.flat):
         ax.axhline(var, color="#7A8494", lw=0.9, ls="--")
-        ax.text(0.99, var, "variance", ha="right", va="bottom", fontsize=8.5, color="#7A8494",
+        ax.text(0.01, var, "variance", ha="left", va="bottom", fontsize=8.5, color="#7A8494",
                 transform=ax.get_yaxis_transform())
         ax.set_xlim(left=0)
         ax.set_ylim(0, max(ax.get_ylim()[1], var * 1.2))
@@ -249,9 +250,18 @@ def cross_validation_figure(gm: GradeBlockModel, element: str, title: str = ""):
 
 
 @paper()
+def _money(v: float) -> str:
+    for size, name in ((1e9, "billion"), (1e6, "million")):
+        if abs(v) >= size:
+            return f"{v / size:,.3g} {name}"
+    return f"{v:,.0f}"
+
+
 def pit_figure(shell, title: str = "", currency: str = ""):
     """Plan of the pit depth and a section through its deepest point."""
     s = shell.summary
+    unit = guess_unit(s.get("element", ""))
+    unit = "" if not s.get("element") else unit if unit == "%" else f" {unit}"
     depth = np.where(shell.mined.any(axis=0), shell.ground - shell.floor, np.nan)
     fig, axes = _new("Ultimate pit" + (f": {title}" if title else ""), 1, 5.6)
     ax = axes[0, 0]
@@ -294,8 +304,8 @@ def pit_figure(shell, title: str = "", currency: str = ""):
     for a in (ax, ax2):
         a.ticklabel_format(style="plain", useOffset=False)
         a.locator_params(axis="x", nbins=4)
-    fig.supxlabel(f"{tonnes_text(s['ore_tonnes'])} at {s['mean_grade']:.3g}, {tonnes_text(s['waste_tonnes'])} of waste, "
-                  f"strip ratio {s['strip_ratio']:.2f}; undiscounted value {s['value']:,.4g} {currency}".rstrip()
+    fig.supxlabel(f"{tonnes_text(s['ore_tonnes'])} at {s['mean_grade']:.3g}{unit}, {tonnes_text(s['waste_tonnes'])} of waste, "
+                  f"strip ratio {s['strip_ratio']:.2f}; undiscounted value {_money(s['value'])} {currency}".rstrip()
                   + ".\nA screening shell from the prices and costs given: no schedule, discounting, ramp or minimum width.",
                   fontsize=9.5, color="#444444")
     return fig

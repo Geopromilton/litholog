@@ -80,8 +80,9 @@ def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: s
     ax.scatter(good["x"], good["y"], s=11, color=INK, zorder=5, lw=0)
     fs = 5.5 if len(good) <= 80 else 4.5
     for _, r in good.iterrows():
-        ax.annotate(f"{r['value']:.1f}", (r["x"], r["y"]), xytext=(2.5, 2.5), textcoords="offset points",
-                    fontsize=fs, color=INK, zorder=6, path_effects=halo())
+        right = r["x"] > np.nanmean(good["x"]) + 0.45 * np.ptp(good["x"])        # keep the edge clear of the frame
+        ax.annotate(f"{r['value']:.1f}", (r["x"], r["y"]), xytext=(-3 if right else 3, 2.5), textcoords="offset points",
+                    fontsize=fs, color=INK, zorder=6, path_effects=halo(2.6), ha="right" if right else "left")
     # Smooth map edge: clip the contours to the convex hull of the data boreholes.
     from .grid import _nearly_collinear
 
@@ -166,7 +167,7 @@ def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: s
 
 
 def _north_arrow(ax):
-    ax.annotate("N", xy=(0.965, 0.96), xytext=(0.965, 0.87), xycoords="axes fraction",
+    ax.annotate("N", xy=(1.045, 0.99), xytext=(1.045, 0.90), xycoords="axes fraction", annotation_clip=False,
                 arrowprops=dict(arrowstyle="-|>", color=INK, lw=1.0), ha="center", va="center",
                 fontsize=9, fontweight="bold", zorder=10)
 
