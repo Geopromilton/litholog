@@ -38,5 +38,27 @@ a = Analysis(
     noarchive=False,
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="LithoLogStudio", console=False)
+
+# What Windows shows in the file's Properties
+import re
+
+version = re.search(r"__version__ = '([\d.]+)'", Path("litholog/__init__.py").read_text(encoding="utf-8")).group(1)
+four = tuple(int(n) for n in (version + ".0.0.0").split(".")[:4])
+info = None
+try:
+    from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo,
+                                                     VarStruct, VSVersionInfo)
+
+    info = VSVersionInfo(ffi=FixedFileInfo(filevers=four, prodvers=four), kids=[
+        StringFileInfo([StringTable("040904B0", [
+            StringStruct("CompanyName", "LithoLog"), StringStruct("FileDescription", "LithoLog Studio"),
+            StringStruct("FileVersion", version), StringStruct("ProductName", "LithoLog Studio"),
+            StringStruct("ProductVersion", version), StringStruct("OriginalFilename", "LithoLogStudio.exe"),
+            StringStruct("LegalCopyright", "Open source, MIT licence")])]),
+        VarFileInfo([VarStruct("Translation", [1033, 1200])])])
+except ImportError:      # not on Windows
+    pass
+
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="LithoLogStudio", console=False,
+          icon="packaging/litholog.ico", version=info)
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="LithoLogStudio")

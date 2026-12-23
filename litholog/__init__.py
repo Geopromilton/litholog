@@ -1,5 +1,5 @@
 """LithoLog: borehole logs, sections, 3D geology, hydrochemistry and grade models, with a desktop studio."""
-__version__ = '6.0.0'
+__version__ = '6.0.1'
 
 from .io import load_gms, load_legend, load_project, write_project, write_template
 from .patterns import DEFAULT_LEGEND, Legend, LithType

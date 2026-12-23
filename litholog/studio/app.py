@@ -65,6 +65,13 @@ def main(argv: list[str] | None = None) -> int:
         from . import theme
         from .logo import app_icon
 
+        if sys.platform == "win32":          # its own button and logo on the taskbar
+            import ctypes
+
+            try:
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LithoLog.Studio")
+            except (AttributeError, OSError):
+                pass
         app = QApplication.instance() or QApplication([sys.argv[0]])
         app.setApplicationName("LithoLog Studio")
         app.setOrganizationName("LithoLog")

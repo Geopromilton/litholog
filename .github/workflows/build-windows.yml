@@ -1,7 +1,8 @@
 name: Build Windows Studio
 
 # Builds the LithoLog Studio desktop app (PyInstaller, one-folder) on Windows with Python 3.12,
-# runs the app's own self-check on the fresh build, and uploads the result as an artifact.
+# runs the app's own self-check on the fresh build, packs it into a one-file installer (Inno Setup),
+# installs that, checks the installed program and its shortcuts, and uploads both.
 on:
   push:
     branches: [main]
@@ -61,6 +62,41 @@ jobs:
           if (-not (Test-Path $report)) { throw "Self-check wrote no report (exit code $($p.ExitCode))" }
           Get-Content $report
           if (-not (Select-String -Path $report -Pattern "RESULT: PASS" -Quiet)) { throw "Self-check failed" }
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          $version = python -c "import re;print(re.search(r'[\d.]+', open('litholog/__init__.py').read().split('__version__')[1]).group())"
+          & $iscc /Qp "/DAppVersion=$version" packaging\litholog.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          Get-ChildItem dist\*-Setup.exe | Select-Object Name, Length
+
+      - name: Install it and check what it leaves on the PC
+        shell: pwsh
+        timeout-minutes: 15
+        run: packaging\test_installer.ps1
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: LithoLog-Studio-Setup
+          path: dist/*-Setup.exe
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload pictures of the installation
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-pictures
+          path: dist/pictures/
+          if-no-files-found: ignore
 
       - name: Upload self-check report
         if: always()

@@ -21,6 +21,16 @@ The ribbon at the top holds the tools in seven tabs: Home, Boreholes, Sections, 
 Project panel on the left lists boreholes and units: untick one to hide it. The Properties panel on the right sets the model.
 Each result opens as a page in the middle. Messages at the bottom record what was done and what to check.
 
+# Installing on Windows
+
+1. Run **LithoLog-Studio-6.0.1-Setup.exe**. It installs for your own account and needs no administrator.
+2. Leave **Put a shortcut on the desktop** ticked then press **Install**.
+3. Start LithoLog Studio from the desktop or the Start menu.
+
+The installer isn't signed, so Windows may show a blue warning. Choose **More info** then **Run anyway** if the file came from
+the LithoLog page on GitHub. To update, run the newer installer over the old one. To remove the program use **Settings > Apps**.
+Your data and project files stay where they are in both cases.
+
 # Data
 
 Start with `litholog template my_site.xlsx` or save the tutorial data with **Home > Save data** and replace the rows. Only
