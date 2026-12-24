@@ -1156,6 +1156,17 @@ class Viewer3D(QWidget):
                 mesh.points = world(mesh.points)
                 p.add_mesh(mesh, color=render.enhance(legend.get(s.code).color, 1.15, 1.04), ambient=0.42, diffuse=0.68, specular=0.04,
                            smooth_shading=True, split_sharp_edges=False)
+            if m.ground is not None and m.inside is not None:
+                keep, self.cut = self.cut, "sw"
+                s = self._sheet(m.x, m.y, np.where(m.inside, m.ground, np.nan))
+                self.cut = keep
+                s.points[:, 2] *= up / self.ve
+                s.points[:, 2] += wide / 1500
+                w = world([[m.x[0], m.y[0], 0], [m.x[-1], m.y[-1], 0]])
+                s.active_texture_coordinates = np.column_stack([(s.points[:, k] - w[0, k]) / (w[1, k] - w[0, k]) for k in (0, 1)]
+                                                               ).astype(np.float32)
+                p.add_mesh(s, texture=pv.Texture(relief_picture(m.x, m.y, m.ground)), color="white", ambient=0.45, diffuse=0.62,
+                           specular=0.0, smooth_shading=True)
             r = wide / 190
             for bh in project:
                 if not (np.isfinite(bh.x) and np.isfinite(bh.y)) or bh.depth <= 0:

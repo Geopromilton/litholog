@@ -1,5 +1,5 @@
 ; One-file installer for LithoLog Studio (Inno Setup 6).
-; Build:  ISCC.exe /DAppVersion=6.0.1 packaging\litholog.iss      after PyInstaller has filled dist\LithoLogStudio
+; Build:  ISCC.exe /DAppVersion=7.0.0 packaging\litholog.iss      after PyInstaller has filled dist\LithoLogStudio
 #ifndef AppVersion
   #error Give the version: ISCC /DAppVersion=x.y.z packaging\litholog.iss
 #endif

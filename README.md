@@ -1,7 +1,7 @@
 # LithoLog Studio
 
 Borehole logs, cross-sections, 3D geology, groundwater, water chemistry, geotechnics and grade models from one
-Excel workbook. Free and open source (MIT). Version 6.0.1.
+Excel workbook. Free and open source (MIT). Version 7.0.0.
 
 ![LithoLog Studio](docs/images/studio_model.png)
 
@@ -11,7 +11,7 @@ Excel workbook. Free and open source (MIT). Version 6.0.1.
 | **Command line** | `litholog ...` or `python -m litholog ...` | `pip install -e .` |
 | **Browser app** | `litholog app` | `pip install -e ".[app]"` |
 
-**Windows without Python:** `LithoLog-Studio-6.0.1-Setup.exe` installs the desktop studio for your own account, with a
+**Windows without Python:** `LithoLog-Studio-7.0.0-Setup.exe` installs the desktop studio for your own account, with a
 Start menu entry and a desktop shortcut. It needs no administrator. The "Build Windows Studio" workflow in the Actions tab
 makes it as the download `LithoLog-Studio-Setup`. The installer isn't signed, so Windows may ask before it runs.
 

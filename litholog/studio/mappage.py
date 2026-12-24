@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -142,7 +143,8 @@ class MapSettings(SettingsPanel):
         self.kind = s.add(choices([(b, a) for a, b in dl.MAP_KINDS.items()], self._kind), "Map of")
         self.unit = s.add(choices([], self._tell), "Unit")
         self.method = s.add(choices([("Inverse distance", "idw"), ("Kriging", "kriging"), ("Linear (TIN)", "linear"),
-                                     ("Smooth TIN", "smooth")], self._tell), "Method")
+                                     ("Smooth TIN", "smooth"), ("Elevation model", "dem")], self._tell), "Method",
+                            "Elevation model: the ground as it is in the elevation model, not interpolated between the boreholes")
         self.cell = self._number(5000, "Automatic")
         s.add(self.cell, "Cell size")
         self.clip = s.add(QCheckBox("Clip to boundary"), tip="Draws the whole study area. Values beyond the boreholes are extrapolated.")
@@ -257,7 +259,8 @@ class MapTools:
         """The first visit to the page."""
         for attr in ("ground", "water", "total_depth"):
             if not self.maps and self._can_map(attr):
-                self.draw_map(attr, clip=False)
+                self.draw_map(attr, "dem" if attr == "ground" and self.dem is not None else "idw",
+                              clip=self.boundary is not None and self.dem is not None)
 
     def _can_map(self, attr) -> bool:
         from ..grid import borehole_values
@@ -307,8 +310,18 @@ class MapTools:
                 g, vals, attr, title = m["made"]
             else:
                 attr, title = m["attr"], self._title()
-                g, vals = grid_attribute(self.project, attr, method=m["method"], cell=m["cell"],
+                dem = m["method"] == "dem"
+                if dem and (attr != "ground" or self.dem is None):
+                    raise ValueError("This method draws the ground from an elevation model." if attr != "ground" else
+                                     "Open an elevation model first (Home, Terrain).")
+                g, vals = grid_attribute(self.project, attr, method="idw" if dem else m["method"], cell=m["cell"],
                                          boundary=self.boundary if m["clip"] else None)
+                if dem:
+                    from ..dem import sample_on_grid
+
+                    g.z = np.where(np.isfinite(g.z), sample_on_grid(self.dem, g.x, g.y, self.project.crs or None), np.nan)
+                    if not np.isfinite(g.z).any():
+                        raise ValueError("The elevation model does not cover the boreholes.")
             lines = []
             for s in self.sections:
                 try:

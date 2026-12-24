@@ -182,13 +182,13 @@ def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: s
         ("Maximum", f"{good['value'].max():.2f} {unit}"),
         ("Mean", f"{good['value'].mean():.2f} {unit}"),
         ("Gridding", {"idw": "Inverse distance (power 2)", "linear": "Linear (TIN)",
-                      "kriging": "Ordinary kriging (spherical)", "smooth": "Smooth TIN"}.get(method, method)),
+                      "kriging": "Ordinary kriging (spherical)", "smooth": "Smooth TIN", "dem": "Elevation model"}.get(method, method)),
         ("Cell size", f"{grid.cell:g} m"),
         ("Contour interval", f"{levels[1] - levels[0]:g} {unit.split()[0]}"),
     ]
     if grid.boundary is not None:
         facts.append(("Study area", f"{grid.boundary.area / 1e6:,.1f} km²"))
-        if grid.coverage is not None:
+        if grid.coverage is not None and method != "dem":
             facts.append(("Beyond borehole cover", f"{100 * (1 - grid.coverage):.0f} % (extrapolated)"))
     if kind == "thickness":  # isopach volume within the mapped area
         vol = float(np.nansum(np.where(grid.valid, grid.z, np.nan))) * grid.cell ** 2
@@ -207,10 +207,10 @@ def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: s
 
     fax = axes_mm(m, H - m - 5, W - 2 * m, 5)
     fax.set_axis_off()
+    source = "ground from the elevation model" if method == "dem" else "interpolated surface; reliability decreases away from boreholes"
     limit = ("map clipped to the study-area boundary" if grid.boundary is not None
              else "map limited to the area enclosed by the boreholes")
-    fax.text(0, 0.5, f"LithoLog {__version__} · interpolated surface; reliability decreases away from "
-                     f"boreholes · {limit}", fontsize=6,
+    fax.text(0, 0.5, f"LithoLog {__version__} · {source} · {limit}", fontsize=6,
              color="#777777", va="center")
     fig.main_ax, fig.kind = ax, "map"             # for measuring in the Studio
     return fig
