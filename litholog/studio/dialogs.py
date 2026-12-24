@@ -327,6 +327,15 @@ class ExportImageDialog(Form):
         self.text = spin(9, 4, 36, " pt", 1)
         if is3d:
             self.f.addRow("Labels in print:", self.text)
+            self.axes = QCheckBox("Coordinates along the edges")
+            self.axes.setChecked(True)
+            self.f.addRow("", self.axes)
+            self.legend = QCheckBox("Legend below the picture")
+            self.legend.setChecked(True)
+            self.f.addRow("", self.legend)
+            self.white = QCheckBox("White background")
+            self.white.setChecked(True)
+            self.f.addRow("", self.white)
         self.info = self.note("")
         self.width.valueChanged.connect(self._info)
         self.dpi.currentIndexChanged.connect(self._info)
@@ -338,7 +347,9 @@ class ExportImageDialog(Form):
 
     def values(self) -> dict:
         return {"width": self.width.value(), "dpi": self.dpi.currentData(), "fmt": self.fmt.currentData(),
-                "text": self.text.value(), "view": self.views.currentData() if self.views else "current"}
+                "text": self.text.value(), "view": self.views.currentData() if self.views else "current",
+                "axes": self.axes.isChecked() if self.is3d else None, "legend": self.legend.isChecked() if self.is3d else None,
+                "white": self.white.isChecked() if self.is3d else None}
 
 
 class InfluenceDialog(QDialog):

@@ -193,6 +193,10 @@ QPushButton:hover, QPushButton:focus {{ border-color: {ACCENT}; }}
 QPushButton:disabled {{ color: {TEXT_DIM}; background: {PANEL_2}; }}
 QPushButton#Primary {{ background: {ACCENT}; color: {ON_ACCENT}; border: none; font-weight: 700; padding: 9px 16px; }}
 QPushButton#Primary:hover, QPushButton#Primary:focus {{ background: {HOVER}; }}
+QPushButton#Segment {{ border-radius: 0; padding: 5px 0; font-weight: 600; }}
+QPushButton#Segment[place="first"] {{ border-top-left-radius: 5px; border-bottom-left-radius: 5px; border-right: none; }}
+QPushButton#Segment[place="last"] {{ border-top-right-radius: 5px; border-bottom-right-radius: 5px; border-left: none; }}
+QPushButton#Segment:checked {{ background: {SELECT}; border-color: {ACCENT}; }}
 QCheckBox::indicator, QTreeView::indicator, QGroupBox::indicator {{ width: 14px; height: 14px;
     border: 1px solid {TEXT_DIM}; border-radius: 3px; background: {PANEL}; }}
 QCheckBox::indicator:checked, QTreeView::indicator:checked, QGroupBox::indicator:checked {{ background: {ACCENT};

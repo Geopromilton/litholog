@@ -86,6 +86,7 @@ class MiningTools:
             g = self.grades
             self.viewer.set_frame(g.x, g.y, g.z, self.p_ve.value() or 1.0)
             self.viewer.show_boreholes(self.project, self.project.legend)
+            self.viewer._floor()
             self.viewer._axes()
             self.viewer.set_view("iso_sw")
         n = self.viewer.show_grades(self.grades, element, cutoff, guess_unit(element))

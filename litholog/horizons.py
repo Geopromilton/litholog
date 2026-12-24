@@ -26,7 +26,7 @@ import pandas as pd
 
 from .correlate import Unit, align, units
 from .grid import coverage, hull_mask, interpolate, make_axes
-from .model3d import BlockModel
+from .model3d import BlockModel, water_surface
 
 
 def _depth_units(bh):
@@ -294,6 +294,8 @@ def build_horizon_model(project, cell: float | None = None, dz: float | None = N
     cov = coverage(hx, hy, gx, gy, inside) if boundary is not None else None
     model = BlockModel(gx, gy, gz, cell, dz, lith, codes, expected, boundary, cov, prob, ground,
                        np.where(inside, bots[-1], np.nan), inside, holes)
+    wt = water_surface([bh for bh in project if pd.notna(bh.x)], gx, gy)
+    model.water_table = np.minimum(wt, ground) if wt is not None else None
     model.horizons = horizons
     model.h_labels = horizon_labels(horizons, project.legend)
     model.h_top, model.h_bot, model.h_thick = tops, bots, thick

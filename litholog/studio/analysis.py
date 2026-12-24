@@ -93,7 +93,8 @@ class AnalysisTools:
                               title=" ".join(x for x in (self._title(), str(reading)) if x))
         self._show_doc(self.doc_map, make)
         self._current_map = wt.grid
-        self.viewer.show_surface(self.model, wt.grid.z, color="#5DADE2", opacity=0.55, name="water_table")
+        self._water = wt.grid.z
+        self.viewer.show_surface(self.model, wt.grid.z, name="water_table")
         if self.p_opacity.value() > 40:
             self.p_opacity.setValue(40)
         self._refresh_tree()

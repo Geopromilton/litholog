@@ -12,7 +12,7 @@ from pathlib import Path
 
 FORMAT = "litholog-project"
 VERSION = 2
-PATHS = ("data", "legend", "boundary", "dem", "constraints", "wells", "chemistry")
+PATHS = ("data", "legend", "boundary", "dem", "constraints", "wells", "chemistry", "picture")
 
 
 def _rel(p, base):

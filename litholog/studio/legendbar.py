@@ -62,7 +62,7 @@ class LegendBar(QWidget):
         self.show_volumes = True
         self.subtitle = ""
         self._hits = []
-        self.enabled_bar = True
+        self.enabled_bar = False
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
         self.hide()

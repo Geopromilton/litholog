@@ -76,7 +76,7 @@ class OutputTools:
             return
         try:
             if is3d:
-                size = self.viewer.screenshot(fn, v["width"], v["dpi"], v["text"], v["view"])
+                size = self.viewer.screenshot(fn, v["width"], v["dpi"], v["text"], v["view"], axes=v["axes"], legend=v["legend"], white=v["white"])
             else:
                 size = save_figure(fig, fn, v["width"], v["dpi"])
         except (OSError, ValueError, MemoryError) as e:

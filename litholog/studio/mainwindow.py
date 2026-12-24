@@ -61,6 +61,8 @@ from .dialogs import MAP_KINDS, swatch  # noqa: F401 - MAP_KINDS is part of this
 from .gradedoc import GradeDoc
 from .logo import app_icon
 from .mining import MiningTools
+from .modelpage import ModelTools
+from .modelpanels import ScenePanel, VolumesPage
 from .output import OutputTools
 from .panels import BoreholeList, LogSettings, SectionList, SectionSettings
 from .sections import SectionTools
@@ -93,13 +95,7 @@ def _log_crash(exc_type, exc_val, tb):
 sys.excepthook = _log_crash
 
 
-def _sync_parent(item):
-    """Tick of a group item from its children, without touching the children."""
-    states = {item.child(k).checkState(0) for k in range(item.childCount())}
-    item.setCheckState(0, states.pop() if len(states) == 1 else Qt.PartiallyChecked)
-
-
-class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWindow):
+class MainWindow(AnalysisTools, MiningTools, ModelTools, OutputTools, SectionTools, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"LithoLog Studio {__version__}")
@@ -151,6 +147,8 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
         self._collars = None             # elevations as read, so that rectifying them can be undone
         self._current_map = None
         self.sections, self._sec_now = [], -1
+        self.views, self._lines_on, self._ends = [], set(), []      # saved 3D views, sections shown in 3D, measured points
+        self.picture = self.picture_path = self._water = None
         self._redo.clear()
 
     def _build_commands(self):
@@ -165,6 +163,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
             ("boundary", "mdi6.vector-polygon", "Boundary", self.open_boundary),
             Menu("Terrain", "mdi6.terrain", [
                 ("dem", "mdi6.terrain", "Open an elevation model", self.open_dem),
+                ("picture", "mdi6.satellite-variant", "Lay a satellite or map image over it", self.open_picture),
                 ("demget", "mdi6.cloud-download-outline", "Download Copernicus 30 m elevations", self.download_dem)]),
             ("demo", "mdi6.school-outline", "Tutorial project", self.open_demo),
         ], export=("Export", [
@@ -206,7 +205,12 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
         ]))
         r.strip("3D Model", [
             ("build", "mdi6.cube-outline", "Build model", self.build_model),
-            ("clip", "mdi6.box-cutter", "Cut plane", self.toggle_clip, True),
+            ("orbit", "mdi6.rotate-orbit", "Orbit", lambda _=True: self.set_mouse("orbit"), True),
+            ("pan", "mdi6.hand-back-left-outline", "Pan", lambda _=True: self.set_mouse("pan"), True),
+            ("fit", "mdi6.fit-to-screen-outline", "Fit view", self.fit_view),
+            ("clip", "mdi6.box-cutter", "Clip plane", self.toggle_clip, True),
+            ("measure3d", "mdi6.ruler", "Measure", self.measure_3d, True),
+            ("snap", "mdi6.camera-outline", "Snapshot", self.snapshot),
             Menu("Look from", "mdi6.rotate-3d-variant", [
                 ("v_iso", "mdi6.axis-arrow", "South-west, oblique", lambda: self.view("iso_sw")),
                 ("v_ne", "mdi6.rotate-3d-variant", "North-east, oblique", lambda: self.view("iso_ne")),
@@ -253,7 +257,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
                 ("bg_sky", "mdi6.weather-partly-cloudy", "Sky", lambda: self.set_bg("sky")),
                 ("bg_black", "mdi6.square", "Black", lambda: self.set_bg("black"))]),
             ("sh_legend", "mdi6.format-list-bulleted-type", "Legend bar", self.toggle_legend, True),
-            ("sh_grid", "mdi6.axis-arrow-info", "Axes", self.toggle_grid, True),
+            ("sh_grid", "mdi6.axis-arrow-info", "Coordinates", self.toggle_grid, True),
             ("sh_terrain", "mdi6.terrain", "Terrain", self.toggle_terrain, True),
             Menu("Look from", "mdi6.rotate-3d-variant", ["v_iso", "v_ne", "v_top", "v_front", "v_back", "v_left", "v_right"]),
             Menu("Rendering", "mdi6.palette-outline", [
@@ -265,7 +269,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
                 ("rn_smooth", "mdi6.blur", "Smooth surfaces", lambda on: self.set_look("smooth", on), True),
                 ("rn_lights", "mdi6.lightbulb-on-outline", "Studio lighting", lambda on: self.set_look("lights", on), True)]),
         ], export=("Export picture", ["shot"]))
-        for k in ("sh_legend", "sh_grid", "rn_smooth"):
+        for k in ("sh_terrain", "rn_smooth", "rn_pattern", "orbit"):
             r.buttons[k].setChecked(True)
 
     def _empty(self, icon, title, text, button, call):
@@ -306,6 +310,10 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
         self.doc_mining = GradeDoc(self._empty("mdi6.cube-unfolded", "No block model yet", "Estimates the grades of the Assays sheet "
                                                "in blocks.", "Block model", self.dialog_block_model))
         self.doc_mining.show_blocks.connect(self.show_grades_3d)
+        self.doc_volumes = VolumesPage(self._empty("mdi6.sigma", "No volumes yet", "The volume of each unit, and its storage from a "
+                                                   "specific yield you type.", "Build 3D model", self.build_model))
+        self.vol, self.hvol, self.vol_note = self.doc_volumes.vol, self.doc_volumes.hvol, self.doc_volumes.note
+        self.vol.itemChanged.connect(self._sy_changed)
         self.start = StartPage()
         self.start.open_recent.connect(self.open_path)
         self.start.tutorial.connect(self.open_demo)
@@ -315,7 +323,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
                 (self.doc_well, "Wells and Survey", "Boreholes"), (self.doc_sec, "Cross-Section", "Sections"),
                 (self.doc_fence, "Fence", "Sections"), (self.doc_map, "Map", "Maps"), (self.doc_chem, "Chemistry", "Analysis"),
                 (self.doc_fract, "Fractures", "Analysis"), (self.doc_valid, "Validation", "Analysis"),
-                (self.doc_mining, "Mining", "3D Model")):
+                (self.doc_volumes, "Volumes", "3D Model"), (self.doc_mining, "Mining", "3D Model")):
             self.docs.add(w, name, *pages)
         self._tool_of = {self.doc_log: "log", self.doc_well: "casing", self.doc_fence: "fence", self.doc_chem: "chem",
                          self.doc_fract: "fract", self.doc_valid: "crossval"}
@@ -330,26 +338,21 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
             [("mdi6.file-document-outline", "Documentation", "F1", self.show_manual),
              ("mdi6.text-box-check-outline", "Release notes", "", self.show_release_notes)])
         self.home_panel.place_chosen.connect(self.start.show_place)
-        self.tree = QTreeWidget()
-        self.tree.setHeaderHidden(True)
-        self.tree.setIndentation(14)
-        self.tree.setIconSize(QSize(18, 18))
+        self.scene_panel = ScenePanel()
+        self.tree = self.scene_panel.tree
         self.tree.itemChanged.connect(self._tree_changed)
         self.tree.itemDoubleClicked.connect(self._tree_double)
-        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_menu)
-        panel = QWidget()
-        v = QVBoxLayout(panel)
-        v.setContentsMargins(12, 14, 6, 8)
-        v.setSpacing(8)
-        self.panel_title = QLabel("No project open")
-        self.panel_title.setObjectName("PanelTitle")
-        self.panel_title.setWordWrap(True)
-        v.addWidget(self.panel_title)
-        v.addWidget(self.tree, 1)
+        self.scene_panel.view_chosen.connect(self.view)
+        self.scene_panel.kept_chosen.connect(self.show_kept_view)
+        self.scene_panel.keep.connect(self.keep_view)
+        self.scene_panel.rename.connect(self.rename_view)
+        self.scene_panel.remove.connect(self.remove_view)
+        self.viewer.turned.connect(self.scene_panel.mark)
+        self.viewer.furniture.clicked.connect(self._point_clicked)
         self.left = SidePanel(250)
         self.left.add(self.home_panel, "Home")
-        self.left.add(panel, *PAGES[3:])
+        self.left.add(self.scene_panel, *PAGES[3:])
         self.holes = BoreholeList()
         self.holes.chosen.connect(self._borehole_chosen)
         self.holes.edit.connect(self.edit_data)
@@ -368,192 +371,8 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
         self._refresh_tree()
 
     def _build_properties(self):
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(8, 8, 8, 8)
-        v.setSpacing(10)
-        
-        # Model GroupBox
-        g = QGroupBox("Model")
-        f = QFormLayout(g)
-        
-        self.p_method = QComboBox()
-        self.p_method.addItem("Horizons - correlated layers", "horizons")
-        self.p_method.addItem("Voxel - indicator interpolation", "voxel")
-        self.p_method.setToolTip(
-            "Horizons: every layer is traced from hole to hole and its thickness interpolated, so thin repeated layers stay continuous, as in a layered groundwater model.\n"
-            "Voxel: each cell takes the lithology most boreholes have at that depth (good for irregular bodies/lenses)."
-        )
-        
-        self.p_grid = QComboBox()
-        for label, val in (
-            ("Inverse distance", "idw"),
-            ("Kriging", "kriging"),
-            ("Linear (TIN)", "linear"),
-            ("Smooth TIN", "smooth"),
-        ):
-            self.p_grid.addItem(label, val)
-        self.p_grid.currentIndexChanged.connect(self._method_changed)
-        
-        hb = QHBoxLayout()
-        self.p_influence = QPushButton(theme.icon("mdi6.tune-variant"), " Influence…")
-        self.p_influence.clicked.connect(self.influence_settings)
-        self.p_cons = QPushButton(theme.icon("mdi6.vector-polyline-edit"), " Constraints…")
-        self.p_cons.clicked.connect(self.load_constraints)
-        hb.addWidget(self.p_influence)
-        hb.addWidget(self.p_cons)
-        
-        self.p_usedem = QCheckBox("Use DEM for ground surface")
-        self.p_rectify = QCheckBox("Rectify collar Z to DEM")
-        self.p_rectify.setEnabled(False)
-        self.p_usedem.toggled.connect(self.p_rectify.setEnabled)
-        
-        self.p_datum = QComboBox()
-        self.p_datum.addItem("Depth below ground", "depth")
-        self.p_datum.addItem("Elevation", "elevation")
-        self.p_datum.setToolTip("Voxel and property models compare the holes at the same depth below ground "
-                                "(weathering, fractures) or at the same elevation (flat-lying beds)")
-        
-        self.p_cell = QDoubleSpinBox()
-        self.p_cell.setRange(0.0, 5000.0)
-        self.p_cell.setSuffix(" m")
-        self.p_cell.setSpecialValueText("Automatic")
-        
-        self.p_dz = QDoubleSpinBox()
-        self.p_dz.setRange(0.0, 100.0)
-        self.p_dz.setSuffix(" m")
-        self.p_dz.setSpecialValueText("Automatic")
-        
-        self.p_clipb = QCheckBox("Clip model to boundary")
-        self.p_clipb.setChecked(True)
-        
-        self.p_smooth = QSlider(Qt.Horizontal)
-        self.p_smooth.setRange(0, 10)
-        self.p_smooth.setValue(4)
-        self.p_smooth.setToolTip("Voxel models only")
-        self.p_smooth.sliderReleased.connect(self._redraw_soon)
-        
-        f.addRow("Algorithm:", self.p_method)
-        f.addRow("Gridding:", self.p_grid)
-        f.addRow(hb)
-        f.addRow(self.p_usedem)
-        f.addRow(self.p_rectify)
-        f.addRow("Datum:", self.p_datum)
-        f.addRow("Grid cell (xy):", self.p_cell)
-        f.addRow("Vertical step (dz):", self.p_dz)
-        f.addRow("", self.p_clipb)
-        f.addRow("Smoothing:", self.p_smooth)
-        
-        self.build_btn = QPushButton("Build 3D Model")
-        self.build_btn.setObjectName("Primary")
-        self.build_btn.clicked.connect(self.build_model)
-        f.addRow(self.build_btn)
-        v.addWidget(g)
-        
-        # 3D View GroupBox
-        gv = QGroupBox("3D View")
-        fv = QFormLayout(gv)
-        
-        self.p_ve = QDoubleSpinBox()
-        self.p_ve.setRange(0.1, 100.0)
-        self.p_ve.setValue(5.0)
-        self.p_ve.setSuffix(" x")
-        self.p_ve.valueChanged.connect(self._redraw_soon)
-        
-        self.p_opacity = QSlider(Qt.Horizontal)
-        self.p_opacity.setRange(0, 100)
-        self.p_opacity.setValue(100)
-        self.p_opacity.valueChanged.connect(lambda val: self.viewer.set_opacity(val / 100.0, self._unit_opacity()))
-        
-        self.p_cut = QComboBox()
-        self.p_cut.addItem("None", "none")
-        self.p_cut.addItem("Remove NE quarter", "ne")
-        self.p_cut.addItem("Remove NW quarter", "nw")
-        self.p_cut.addItem("Remove SE quarter", "se")
-        self.p_cut.addItem("Remove SW quarter", "sw")
-        self.p_cut.currentIndexChanged.connect(self._redraw_soon)
-        
-        self.p_holes = QCheckBox("Boreholes")
-        self.p_holes.setChecked(True)
-        self.p_holes.toggled.connect(self._redraw_soon)
-        
-        self.p_labels = QCheckBox("Labels")
-        self.p_labels.setChecked(True)
-        self.p_labels.toggled.connect(self._redraw_soon)
-        
-        self.p_bnd = QCheckBox("Boundary")
-        self.p_bnd.setChecked(True)
-        self.p_bnd.toggled.connect(self._redraw_soon)
-        
-        self.p_labsize = QSpinBox()
-        self.p_labsize.setRange(6, 40)
-        self.p_labsize.setValue(13)
-        self.p_labsize.setSuffix(" px")
-        self.p_labsize.setToolTip("Size of borehole labels in 3D view")
-        self.p_labsize.valueChanged.connect(lambda v: self.viewer.set_text_sizes(label=v))
-        
-        self.p_axsize = QSpinBox()
-        self.p_axsize.setRange(6, 40)
-        self.p_axsize.setValue(11)
-        self.p_axsize.setSuffix(" px")
-        self.p_axsize.setToolTip("Size of axis coordinate numbers")
-        self.p_axsize.valueChanged.connect(lambda v: self.viewer.set_text_sizes(axis=v))
-        
-        fv.addRow("Vertical exaggeration:", self.p_ve)
-        fv.addRow("Overall opacity:", self.p_opacity)
-        fv.addRow("Cut-away:", self.p_cut)
-        fv.addRow(self.p_holes)
-        fv.addRow(self.p_labels)
-        fv.addRow(self.p_bnd)
-        fv.addRow("Borehole label size:", self.p_labsize)
-        fv.addRow("Axis text size:", self.p_axsize)
-        v.addWidget(gv)
-        
-        # Volumes & Storage Tabs
-        self.vtabs = QTabWidget()
-        
-        # Layer Volumes Tab
-        w_vol = QWidget()
-        v_vol = QVBoxLayout(w_vol)
-        v_vol.setContentsMargins(4, 4, 4, 4)
-        self.vol = QTableWidget()
-        self.vol.setColumnCount(5)
-        self.vol.setHorizontalHeaderLabels(["Unit", "Volume\n(MCM)", "%", "Specific\nyield", "Storage\n(MCM)"])
-        self.vol.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.vol.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.vol.setMinimumHeight(190)
-        self.vol.itemChanged.connect(self._sy_changed)
-        v_vol.addWidget(self.vol)
-        self.vtabs.addTab(w_vol, "By layer")
-        
-        # Horizon Volumes Tab
-        w_hvol = QWidget()
-        v_hvol = QVBoxLayout(w_hvol)
-        v_hvol.setContentsMargins(4, 4, 4, 4)
-        self.hvol = QTableWidget()
-        self.hvol.setColumnCount(5)
-        self.hvol.setHorizontalHeaderLabels(["Horizon, top to bottom", "Holes", "Mean\nthick. (m)", "Area\n(%)", "Volume\n(MCM)"])
-        self.hvol.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.hvol.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.hvol.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.hvol.setMinimumHeight(190)
-        v_hvol.addWidget(self.hvol)
-        self.vtabs.addTab(w_hvol, "By horizon")
-        
-        v.addWidget(self.vtabs)
-        
-        self.vol_note = QLabel("Build a model to see volumes. Type a specific yield to estimate storage.")
-        self.vol_note.setObjectName("Dim")
-        self.vol_note.setWordWrap(True)
-        v.addWidget(self.vol_note)
-        v.addStretch()
-        
-        sc = QScrollArea()
-        sc.setWidgetResizable(True)
-        w.setObjectName("SideInner")
-        sc.setWidget(w)
-        self.right = SidePanel(390)
-        self.right.add(sc, "3D Model")
+        self.right = SidePanel(318)
+        self.right.add(self._build_model_settings(), "3D Model")
         self.log_settings = LogSettings()
         self.log_settings.changed.connect(self._log_changed)
         self.right.add(self.log_settings, "Boreholes", width=290)
@@ -654,7 +473,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
         page = self.docs.page
         self.top.show_page(page)
         self.left.show_page(page)
-        self.right.show_page(None if doc in (self.doc_well, self.doc_fence) else page)
+        self.right.show_page(None if doc in (self.doc_well, self.doc_fence, self.doc_mining, self.doc_volumes) else page)
         self._fit_panels()
         self.ribbon.show_page(page)
         if page == "Home" and self.project is None:
@@ -855,7 +674,8 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
             if doc and doc.get("crs"):
                 p.crs = doc["crs"]
             got, problems = {}, []
-            for k, reader in (("boundary", self._read_boundary), ("dem", self._read_dem), ("constraints", self._read_constraints)):
+            for k, reader in (("boundary", self._read_boundary), ("dem", self._read_dem), ("constraints", self._read_constraints),
+                              ("picture", self._read_picture)):
                 if k in files:
                     try:
                         got[k] = reader(files[k], p)
@@ -886,6 +706,14 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
                 self._restore(doc, files)
             else:
                 self.p_ve.setValue(self.viewer.auto_ve(p))
+                self.p_usedem.setChecked(self.dem is not None)
+                self.scene_panel.show_views([])
+                self.clip.apply({})
+                self.ribbon.buttons["clip"].setChecked(False)
+                self.viewer.picture = None
+                if self.viewer.ground_look == "picture":
+                    self.viewer.ground_look = "relief"
+                    self.model_settings.ground.setCurrentIndex(0)
             self.p_usedem.setEnabled(self.dem is not None)
             if self.dem is None:
                 self.p_usedem.setChecked(False)
@@ -966,6 +794,10 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
                        "range": i.range, "sill": i.sill, "nugget": i.nugget},
             "sy": self._sy(), "log": self.log_settings.values(),
             "section": self.sec_settings.values(), "sections": copy.deepcopy(self.sections),
+            "views": copy.deepcopy(self.views), "clip3d": self.clip.state(), "lines3d": sorted(self._lines_on),
+            "rock": self.model_settings.rock.currentData(), "ground": self.model_settings.ground.currentData(),
+            "parallel": self.model_settings.view.currentData(), "axes": self.model_settings.axes.isChecked(),
+            "terrain": self.ribbon.buttons["sh_terrain"].isChecked(),
         }
 
     def apply_settings(self, st: dict):
@@ -991,6 +823,23 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
         self.log_settings.apply(st.get("log") or {})
         self.sec_settings.apply(st.get("section") or {})
         self.sections = [x for x in copy.deepcopy(st.get("sections") or []) if x.get("name") and (x.get("ids") or x.get("line"))]
+        self.views = [v for v in copy.deepcopy(st.get("views") or []) if {"name", "position", "focal", "up"} <= set(v)]
+        self.scene_panel.show_views([v["name"] for v in self.views])
+        names = {x["name"] for x in self.sections}
+        self._lines_on = {n for n in st.get("lines3d") or [] if n in names}
+        self.clip.apply(st.get("clip3d") or {})
+        self.ribbon.buttons["clip"].setChecked(self.clip.on.isChecked())
+        self.ribbon.buttons["sh_terrain"].setChecked(bool(st.get("terrain", True)))
+        for box, key, first in ((self.model_settings.rock, "rock", "pattern"), (self.model_settings.view, "parallel", False)):
+            box.setCurrentIndex(max(0, box.findData(st.get(key, first))))
+        self.model_settings.axes.setChecked(bool(st.get("axes", False)))
+        look = st.get("ground", "relief")
+        self.viewer.ground_look = look if look != "picture" or self.picture is not None else "relief"
+        self.viewer.picture = self.picture
+        box = self.model_settings.ground
+        box.blockSignals(True)
+        box.setCurrentIndex(max(0, box.findData(self.viewer.ground_look)))
+        box.blockSignals(False)
         self._saved_sy = {str(k): float(v) for k, v in (st.get("sy") or {}).items()}
 
     def _state_key(self):
@@ -999,7 +848,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
             return None
         return json.dumps([self.project.name, self.project.crs, self.settings(), self.layer_edits, self.layer_state,
                            self.las_files, *(getattr(self, k + "_path") for k in ("data", "legend", "boundary", "dem",
-                                                                                  "constraints", "wells", "chemistry"))],
+                                                                                  "constraints", "wells", "chemistry", "picture"))],
                           sort_keys=True, default=str)
 
     def is_modified(self) -> bool:
@@ -1019,7 +868,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
         try:
             projectfile.save(path, self.project.name, self.data_path, self.settings(), legend=self.legend_path,
                              boundary=self.boundary_path, dem=self.dem_path, constraints=self.constraints_path,
-                             wells=self.wells_path, chemistry=self.chemistry_path, las=self.las_files, crs=self.project.crs,
+                             wells=self.wells_path, chemistry=self.chemistry_path, picture=self.picture_path, las=self.las_files, crs=self.project.crs,
                              layers=self.layer_edits, layer_state=self.layer_state)
         except OSError as e:
             QMessageBox.warning(self, "Save project", f"The project was not saved: {e}")
@@ -1056,7 +905,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
             self._saved_key = self._state_key()
             self._list_project(path)
         self.load(doc["data"], legend=doc.get("legend"), name=doc.get("name"),
-                  files={k: doc.get(k) for k in ("boundary", "dem", "constraints", "wells")}, doc=doc, after=after)
+                  files={k: doc.get(k) for k in ("boundary", "dem", "constraints", "wells", "picture")}, doc=doc, after=after)
 
     # -- other inputs ----------------------------------------------------------------------------
 
@@ -1162,7 +1011,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
         self.ribbon.buttons["sh_terrain"].setChecked(True)
         self._refresh_tree()
         self.redraw()
-        self.log("Tick 'Use DEM for ground surface' to build the model up to the DEM.")
+        self.log("Tick 'Ground from the elevation model' in the model settings and build again to bring the model up to it.")
 
     def download_dem(self):
         """Copernicus 30 m elevations (ESA, free) for the area of the project."""
@@ -1214,190 +1063,8 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
 
     # -- project tree ----------------------------------------------------------------------------
 
-    def _refresh_tree(self):
-        t = self.tree
-        t.blockSignals(True)
-        t.clear()
-        
-        self.holes.set_project(self.project)
-        self.sec_list.set_project(self.project)
-        self._fill_plan()
-        self._refresh_sections()
-        for w, text in self._empties:
-            w.button.setText(text if self.project is not None else "Import borehole data")
-        self.panel_title.setText((self.project.name or "Project") if self.project else "No project open")
-        if not self.project:
-            t.blockSignals(False)
-            return
-        root = t.invisibleRootItem()
-        
-        sc = getattr(self.viewer, "scene_state", {})
-        def scene_vis(kind, key):
-            return Qt.Checked if sc.get((kind, key), {}).get("visible", True) else Qt.Unchecked
-            
-        def checkable(item, tag, kind, key):
-            item.setData(0, Qt.UserRole, tag)
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-            item.setCheckState(0, scene_vis(kind, key))
-            
-        # 1. Boreholes
-        bh = QTreeWidgetItem(root, [f"Boreholes ({len(self.project.ids)})"])
-        bh.setIcon(0, theme.icon("mdi6.map-marker-multiple-outline", color=theme.ACCENT))
-        bh.setData(0, Qt.UserRole, ("group", "boreholes"))
-        bh.setFlags(bh.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
-        for bid in self.project.ids:
-            it = QTreeWidgetItem(bh, [bid])
-            it.setIcon(0, theme.icon("mdi6.map-marker-outline", color=theme.TEXT_DIM))
-            checkable(it, ("borehole", bid), "borehole", bid)
-        _sync_parent(bh)
-        
-        # 2. Lithology Units
-        used = dl.used_codes(self.project)
-        lg = QTreeWidgetItem(root, [f"Lithology units ({len(used)})"])
-        lg.setIcon(0, theme.icon("mdi6.palette-swatch-outline", color=theme.ACCENT_2))
-        lg.setData(0, Qt.UserRole, ("group", "units"))
-        lg.setFlags(lg.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
-        for c in used:
-            col = self.project.legend.get(c).color
-            nm = self.project.legend.get(c).name
-            it = QTreeWidgetItem(lg, [f"{nm} ({c})"])
-            it.setIcon(0, swatch(col))
-            it.setData(0, Qt.UserRole, ("unit", c))
-            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-            it.setCheckState(0, Qt.Checked if self.layer_state.get(c, {}).get("visible", True) else Qt.Unchecked)
-        _sync_parent(lg)
-        
-        # 3. Boundary
-        if self.boundary:
-            b_it = QTreeWidgetItem(root, [f"Study area ({self.boundary.area / 1e6:,.1f} km2)"])
-            b_it.setIcon(0, theme.icon("mdi6.vector-polygon", color=theme.ACCENT))
-            checkable(b_it, ("scene", "boundary"), "boundary", "")
-            
-        # 4. Terrain DEM
-        if self.dem is not None:
-            d_it = QTreeWidgetItem(root, [f"Terrain DEM ({np.nanmin(self.dem.z):.0f} - {np.nanmax(self.dem.z):.0f} m)"])
-            d_it.setIcon(0, theme.icon("mdi6.terrain", color=theme.ACCENT))
-            checkable(d_it, ("scene", "terrain"), "terrain", "")
-            d_it.setCheckState(0, Qt.Checked if self.ribbon.buttons.get("sh_terrain", None) and self.ribbon.buttons["sh_terrain"].isChecked() else Qt.Unchecked)
-            
-        # 5. 3D Model Solids
-        if self.model:
-            mdl_it = QTreeWidgetItem(root, [f"3D Model ({len(getattr(self.model, 'codes', []))} units)"])
-            mdl_it.setIcon(0, theme.icon("mdi6.cube-outline", color=theme.ACCENT))
-            
-            if getattr(self.model, "kind", "") == "horizon" and hasattr(self.model, "horizons"):
-                hz = QTreeWidgetItem(mdl_it, [f"Horizons ({len(self.model.horizons)})"])
-                hz.setIcon(0, theme.icon("mdi6.layers-outline", color=theme.ACCENT))
-                hz.setData(0, Qt.UserRole, ("group", "horizons"))
-                hz.setFlags(hz.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
-                for k, lab in enumerate(getattr(self.model, "h_labels", [])):
-                    h_it = QTreeWidgetItem(hz, [lab])
-                    h_it.setIcon(0, theme.icon("mdi6.layers-outline", color=theme.TEXT_DIM))
-                    h_it.setData(0, Qt.UserRole, ("horizon", k))
-                    h_it.setFlags(h_it.flags() | Qt.ItemIsUserCheckable)
-                    h_it.setCheckState(0, Qt.Checked if self.hz_state.get(k, {}).get("visible", True) else Qt.Unchecked)
-                _sync_parent(hz)
-                
-        # 6. Constraints
-        if self.constraints:
-            c_it = QTreeWidgetItem(root, [f"Constraints ({len(self.constraints)} rules)"])
-            c_it.setIcon(0, theme.icon("mdi6.vector-polyline-edit", color=theme.ACCENT))
-            checkable(c_it, ("scene", "constraints"), "constraints", "")
-            
-        if self.viewer.actors.get(("water_table", "")):
-            w_it = QTreeWidgetItem(root, ["Water table"])
-            w_it.setIcon(0, theme.icon("mdi6.water-outline", color=theme.ACCENT_2))
-            checkable(w_it, ("scene", "water_table"), "water_table", "")
-        if self.grades is not None:
-            g_it = QTreeWidgetItem(root, [f"Block model ({int(self.grades.mask.sum()):,} blocks)"])
-            g_it.setIcon(0, theme.icon("mdi6.cube-unfolded", color=theme.ACCENT))
-        if self.pit is not None and self.pit.mined.any():
-            p_it = QTreeWidgetItem(root, ["Ultimate pit"])
-            p_it.setIcon(0, theme.icon("mdi6.stairs-down", color=theme.ACCENT))
-            checkable(p_it, ("scene", "pit"), "pit", "")
-        bh.setExpanded(len(self.project.ids) <= 40)
-        lg.setExpanded(True)
-        t.blockSignals(False)
-
-    def _tree_changed(self, it, col):
-        tag = it.data(0, Qt.UserRole)
-        if not tag:
-            return
-        on = it.checkState(0) == Qt.Checked
-        kind, key = tag
-        if kind == "borehole":
-            self.viewer.set_borehole_visible(key, on)
-        elif kind == "unit":
-            self._set_unit_visible(key, on)
-        elif kind == "horizon":
-            self.hz_state.setdefault(key, {})["visible"] = on
-            self.viewer.set_horizon_visible(key, on)
-        elif kind == "scene" and key == "terrain":
-            self.ribbon.buttons["sh_terrain"].setChecked(on)
-            self.toggle_terrain(on)
-        elif kind == "scene":
-            self.viewer.set_scene(key, "", visible=on)
-
-    def _tree_double(self, it, col):
-        tag = it.data(0, Qt.UserRole)
-        if tag and tag[0] == "borehole":
-            self.show_striplog(tag[1])
-        elif tag and tag[0] == "unit":
-            self.layer_properties(tag[1])
-        elif tag and tag[0] == "scene":
-            self.scene_properties(tag[1], "", it.text(0))
-
-    def _tree_menu(self, pos):
-        it = self.tree.itemAt(pos)
-        tag = it.data(0, Qt.UserRole) if it else None
-        if not tag:
-            return
-        kind, key = tag
-        menu = QMenu(self)
-        if kind == "borehole":
-            self.tree.setCurrentItem(it)
-            menu.addAction("Strip log", lambda: self.show_striplog(key))
-            menu.addAction("Well construction", self.dialog_construction)
-        elif kind == "unit":
-            menu.addAction("Layer properties...", lambda: self.layer_properties(key))
-            menu.addAction("Show only this unit", lambda: self._show_units([key]))
-            menu.addAction("Show all units", lambda: self._show_units(None))
-        elif kind == "scene":
-            menu.addAction("Properties...", lambda: self.scene_properties(key, "", it.text(0)))
-        if menu.actions():
-            menu.exec(self.tree.viewport().mapToGlobal(pos))
-
-    def _show_units(self, codes):
-        for c in dl.used_codes(self.project):
-            self._set_unit_visible(c, codes is None or c in codes)
-
-    def scene_properties(self, kind, key="", label=None):
-        dlg = dl.SceneItemDialog(label or kind, kind, self.viewer.scene_state.get((kind, key), {}), self)
-        if dlg.exec() == QDialog.Accepted:
-            self.viewer.set_scene(kind, key, **dlg.values())
-
-    def _set_unit_visible(self, code: str, vis: bool):
-        self.layer_state.setdefault(code, {})["visible"] = bool(vis)
-        self.viewer.set_unit_visible(code, vis)
-        self.tree.blockSignals(True)
-        stack = [self.tree.invisibleRootItem()]
-        while stack:
-            it = stack.pop()
-            stack += [it.child(k) for k in range(it.childCount())]
-            if it.data(0, Qt.UserRole) == ("unit", code):
-                it.setCheckState(0, Qt.Checked if vis else Qt.Unchecked)
-        self.tree.blockSignals(False)
-
-    def _unit_opacity(self) -> dict:
-        return {c: st.get("opacity", 1.0) for c, st in self.layer_state.items()}
-
     def _selected_borehole(self) -> str | None:
         return self.holes.current() or (self.project.ids[0] if self.project is not None and self.project.ids else None)
-
-    def _tree_current(self, it, _old=None):
-        tag = it.data(0, Qt.UserRole) if it else None
-        if tag and tag[0] == "borehole":
-            self.holes.select(tag[1])
 
     def _borehole_chosen(self, bid):
         """A borehole was picked in the list: draw it the way the page shows now."""
@@ -1420,7 +1087,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
         page, bid = self.docs.page, self._selected_borehole()
         doc = {"settings": self.settings(), "layers": self.layer_edits, "layer_state": self.layer_state, "las": self.las_files,
                "crs": self.project.crs}
-        files = {k: getattr(self, k + "_path") for k in ("boundary", "dem", "constraints", "wells")}
+        files = {k: getattr(self, k + "_path") for k in ("boundary", "dem", "constraints", "wells", "picture")}
 
         def after():
             self.project_path, self._saved_key = path, saved
@@ -1484,6 +1151,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
             return build_model(p, cell, dz, power=grid.power, datum=datum, boundary=bnd, dem=dem)
 
         def done(m):
+            m.on_dem = dem is not None
             self._set_model(m)
             self.log(f"3D model: {len(m.codes)} units, cells of {m.cell:g} x {m.cell:g} x {m.dz:g} m"
                      + (f", {len(m.horizons)} horizons, {grid.label()}" if method == "horizons" else ", voxel") + ".")
@@ -1503,58 +1171,13 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
         self.model = m
         m.project = self.project
         self.property = None
+        self._water = None               # a water table made with other wells belongs to the earlier model
         self._fill_volumes(getattr(self, "_saved_sy", None) or None)
         self._saved_sy = None
         self._fill_horizons()
         self.redraw(reset_view=True)
         self.docs.setCurrentWidget(self.viewer)
         self._list_model()
-
-    def _redraw_soon(self, *_):
-        self._later.start()
-
-    def redraw(self, reset_view: bool = False):
-        if self.model is None:
-            return
-        from ..solid import build_solids
-
-        m = self.model
-        cut = self.p_cut.currentData()
-        cut = None if cut == "none" else cut
-        self.solids = build_solids(m, self.p_smooth.value() / 4.0, cut, per_horizon=getattr(m, "kind", "") == "horizon")
-        clip = self.ribbon.buttons["clip"]
-        if clip.isChecked():
-            clip.setChecked(False)
-        if reset_view:
-            self.viewer.bounds = None
-        self.viewer.show_model(m, self.solids, self.project.legend, self.p_ve.value(), boreholes=self.p_holes.isChecked(),
-                               labels=self.p_labels.isChecked(), boundary=self.p_bnd.isChecked(),
-                               opacity=self.p_opacity.value() / 100.0, project=self.project, layer_state=self.layer_state)
-        if self.dem is not None and self.ribbon.buttons["sh_terrain"].isChecked():
-            self.viewer.show_terrain(self.dem)
-        if self.constraints is not None and len(self.constraints):
-            self.viewer.show_constraints(self.constraints)
-        if self.pit is not None:
-            self.viewer.show_pit(self.pit)
-        self._update_legend()
-        self._refresh_tree()
-
-    def show_units(self):
-        """Back from a block or property view to the lithology units."""
-        if self._need_model():
-            self.redraw()
-            self.docs.setCurrentWidget(self.viewer)
-
-    def view(self, name: str):
-        self.docs.setCurrentWidget(self.viewer)
-        self.viewer.set_view(name)
-
-    def toggle_clip(self, on: bool):
-        if self.model is None:
-            self.ribbon.buttons["clip"].setChecked(False)
-            return
-        self.docs.setCurrentWidget(self.viewer)
-        self.viewer.enable_clip() if on else self.viewer.disable_clip()
 
     def _sy(self) -> dict:
         """Specific yields typed in the volume table."""
@@ -1581,8 +1204,10 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
         return it
 
     def _fill_volumes(self, sy: dict | None = None):
+        self.doc_volumes.show_filled(self.model is not None)
         if self.model is None:
             self.vol.setRowCount(0)
+            self.model_settings.total.setText("Build a model to see volumes.")
             return
         sy = self._sy() if sy is None else sy
         t = self.model.volumes(sy)
@@ -1599,7 +1224,8 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
                 self.vol.setItem(i, j, it)
         self.vol.blockSignals(False)
         total = t["storage_mcm"].sum() if "storage_mcm" in t else 0
-        self.vol_note.setText(f"Total {t['volume_mcm'].sum():,.2f} million m3 (MCM)" + (f"; storage {total:,.3f} MCM if the units are "
+        self.model_settings.total.setText(f"{t['volume_mcm'].sum():,.2f} million m\u00b3 in {len(t)} units.")
+        self.vol_note.setText(f"Total {t['volume_mcm'].sum():,.2f} million m\u00b3 (MCM)" + (f"; storage {total:,.3f} MCM if the units are "
                               "saturated" if total else ". Type a specific yield (0 to 1) to estimate storage") + ".")
 
     def _sy_changed(self, it):
@@ -1616,7 +1242,8 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
     def _fill_horizons(self):
         m = self.model
         layered = getattr(m, "kind", "") == "horizon"
-        self.vtabs.setTabEnabled(1, layered)
+        for w in (self.hvol, self.doc_volumes.hhead):
+            w.setVisible(layered)
         if not layered:
             self.hvol.setRowCount(0)
             return
@@ -1664,9 +1291,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
         theme.apply(QApplication.instance(), mode)
         theme.save_mode(mode)
         self.ribbon.refresh_icons()
-        self.p_influence.setIcon(theme.icon("mdi6.tune-variant"))
-        self.p_cons.setIcon(theme.icon("mdi6.vector-polyline-edit"))
-        for part in (self.home_panel, self.holes, self.log_settings, self.sec_list, self.sec_settings):
+        for part in (self.home_panel, self.holes, self.log_settings, self.sec_list, self.sec_settings, self.scene_panel, self.model_settings):
             part.apply_theme()
         self._modes[theme.MODE].setChecked(True)
         for k in range(self.docs.count()):
@@ -1674,42 +1299,6 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWin
             if hasattr(w, "apply_theme"):
                 w.apply_theme()
         self._refresh_tree()
-
-    def set_texture(self, kind: str, on: bool):
-        for key, name in (("rn_grain", "grain"), ("rn_pattern", "pattern")):
-            self.ribbon.buttons[key].setChecked(bool(on) and kind == name)
-        self.viewer.look["texture"] = kind if on else "none"
-        self.redraw()
-
-    def set_look(self, kind: str, on: bool):
-        self.viewer.look[kind] = bool(on)
-        self.redraw()
-
-    def set_bg(self, kind: str):
-        self.viewer.set_background(kind)
-        self.viewer._labels()
-        self.viewer.plotter.render()
-
-    def toggle_legend(self, on: bool):
-        self.viewer.legend.set_enabled_bar(on)
-
-    def toggle_grid(self, on: bool):
-        self.viewer.set_axes_grid(on)
-
-    def toggle_terrain(self, on: bool):
-        b = self.ribbon.buttons["sh_terrain"]
-        if on and self.dem is None:
-            b.setChecked(False)
-            QMessageBox.information(self, "Terrain", "Load an elevation model first (Home, Terrain).")
-            return
-        if self.model is None:
-            return
-        if on:
-            self.viewer.scene_state.pop(("terrain", ""), None)
-            self.viewer.show_terrain(self.dem)
-        else:
-            self.viewer.remove("terrain")
-            self.viewer.plotter.render()
 
     # -- 2D pages --------------------------------------------------------------------------------
 

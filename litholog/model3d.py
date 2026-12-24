@@ -126,6 +126,18 @@ def _hang_unlevelled(holes, dem=None):
                 u.top, u.bot = u.top + z, u.bot + z
 
 
+def water_surface(holes, gx, gy):
+    """Water table (elevation) through the latest water levels of the boreholes, or None without any."""
+    at = [(bh.x, bh.y, bh.elevation - bh.latest_water_level) for bh in holes
+          if bh.has_elevation and pd.notna(bh.latest_water_level)]
+    if not at:
+        return None
+    x, y, z = np.array(at, float).T
+    if len(at) < 3:
+        return np.full((len(gy), len(gx)), z.mean())
+    return interpolate(x, y, z, gx, gy, "linear")
+
+
 def build_model(project: Project, cell: float | None = None, dz: float | None = None,
                 power: float = 2.0, target: int = 70, datum: str = "depth",
                 max_voxels: int = 3_000_000, boundary=None, water: bool = True, dem=None) -> BlockModel:
@@ -195,24 +207,9 @@ def build_model(project: Project, cell: float | None = None, dz: float | None = 
     else:
         inside = np.ones(ground.shape, bool)
 
-    water_table = None
-    if water:
-        wl_holes = []
-        for bh, _ in holes:
-            if bh.has_elevation:
-                dtw = bh.latest_water_level
-                if pd.notna(dtw):
-                    wl_holes.append((bh.x, bh.y, bh.elevation - dtw))
-        if len(wl_holes) >= 3:
-            wlx = np.array([p[0] for p in wl_holes])
-            wly = np.array([p[1] for p in wl_holes])
-            wlz = np.array([p[2] for p in wl_holes])
-            wt_lin = interpolate(wlx, wly, wlz, gx, gy, "linear")
-            wt_idw = interpolate(wlx, wly, wlz, gx, gy, "idw")
-            water_table = np.where(np.isnan(wt_lin), wt_idw, wt_lin)
-        elif len(wl_holes) in (1, 2):
-            wlz = float(np.mean([p[2] for p in wl_holes]))
-            water_table = np.full(ground.shape, wlz)
+    water_table = water_surface([bh for bh, _ in holes], gx, gy) if water else None
+    if water_table is not None:
+        water_table = np.minimum(water_table, ground)
 
     X, Y = np.meshgrid(gx, gy)
     d = np.hypot(X.ravel()[:, None] - hx[None], Y.ravel()[:, None] - hy[None])
