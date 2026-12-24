@@ -91,29 +91,50 @@ def test_studio_self_check(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "linux" and not os.environ.get("DISPLAY"), reason="needs a display (use xvfb-run)")
-def test_start_page_and_ribbon(tmp_path):
-    """The program opens on the start page, leaves it once data is loaded and shows every ribbon label whole."""
+def test_start_page_and_tools(tmp_path):
+    """The program opens on the Start page; every tool can be reached at any width; a project is listed once it is open."""
     import subprocess
 
     code = f"""
+import os, time
 from PySide6.QtWidgets import QApplication, QToolButton
 app = QApplication([])
-from litholog.studio.mainwindow import MainWindow
-w = MainWindow(); w.resize(1280, 800); w.show(); app.processEvents()
-assert w.docs.tabText(w.docs.currentIndex()) == "Start"
-for b in w.ribbon.findChildren(QToolButton):
-    if b.isVisible() and b.text():
-        need = max(b.fontMetrics().horizontalAdvance(t) for t in b.text().replace("&&", "&").split("\\n"))
-        assert need <= b.width(), (b.text(), need, b.width())
-w.open_path({str(DEMO)!r})
-import time
+from litholog.studio import startpage, theme
+from litholog.studio.mainwindow import DEMO, PAGES, MainWindow
+theme.apply(app, "light")
+w = MainWindow(); w.show()
+assert w.docs.currentWidget() is w.start and not w.ribbon.isVisible()
+for wide in (760, 1100, 1700):
+    w.resize(wide, 760); app.processEvents()
+    for page in PAGES[1:]:
+        w.show_page(page); app.processEvents()
+        assert w.docs.page == page and w.top.tabs[page].isChecked(), page
+        strip = w.ribbon.strips[page]
+        strip._fill_more()
+        def leaves(menu):
+            return [x for a in menu.actions() for x in (leaves(a.menu()) if a.menu() else [a])]
+        seen = set(leaves(strip.more_menu))
+        for b in strip.findChildren(QToolButton):
+            if b.isVisible() and b is not strip.more_btn:
+                assert b.sizeHint().width() <= b.width() + 1 and b.geometry().right() <= strip.width(), (wide, page, b.text())
+                seen |= set(leaves(b.menu())) if b.menu() else {{b.defaultAction()}}
+        missing = [c.key for c in w.ribbon.buttons.values() if c.page == page and c not in seen]
+        assert not missing, (wide, page, missing)
+w.show_page("Home")
+w.open_demo()
 end = time.time() + 120
 while (w._job is not None or w._later.isActive()) and time.time() < end:
     app.processEvents(); time.sleep(0.02)
 app.processEvents()
-assert w.docs.tabText(w.docs.currentIndex()) != "Start"
+assert w.docs.currentWidget() is w.viewer
+row = startpage.recent()[0]
+assert row["boreholes"] == 16 and row["model"] == len(w.model.codes) and startpage.thumbnail_path(row["path"]).exists()
+startpage.remember(row["path"], opened=False, pinned=True)
+assert startpage.recent()[0]["pinned"] and startpage.when(row["opened"]) == "Today"
+startpage.forget(row["path"])
+assert not startpage.recent()
 print("start page ok", flush=True)
-import os; os._exit(0)
+os._exit(0)
 """
     env = dict(os.environ, LITHOLOG_HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path), PYTHONPATH=str(ROOT))
     r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=240)

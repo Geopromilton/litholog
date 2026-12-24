@@ -1,4 +1,4 @@
-"""Main window of LithoLog Studio: ribbon, project tree, properties, project files and the 3D model.
+"""Main window of LithoLog Studio: the frame, project tree, properties, project files and the 3D model.
 
 The commands live in three mixins: analysis.py (groundwater, properties, chemistry, validation),
 mining.py (grades, pit, earthworks, surveys, wells, geotechnics) and output.py (saving and exporting).
@@ -14,15 +14,14 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from PySide6.QtCore import Qt, QThreadPool, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QSettings, QSize, Qt, QThreadPool, QTimer, QUrl
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
-    QDockWidget,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -37,11 +36,14 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
+    QSplitter,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -59,12 +61,14 @@ from .gradedoc import GradeDoc
 from .logo import app_icon
 from .mining import MiningTools
 from .output import OutputTools
-from .startpage import StartPage, remember
+from .shell import Commands, Documents, Menu, Palette, SidePanel, TopBar
+from .startpage import HomePanel, StartPage, recent, remember, thumbnail_path
 from .viewer3d import Viewer3D
-from .widgets import FigureDoc, Job, Ribbon
+from .widgets import EmptyPage, FigureDoc, Job
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 DEMO = DATA / "sample_project.xlsx"
+PAGES = ("Home", "Boreholes", "Sections", "Maps", "3D Model", "Analysis", "View")
 TUTORIAL = DATA / "tutorial"
 OLD_DATUM = {"ground": "depth", "sea_level": "elevation"}     # names in project files of earlier versions
 
@@ -109,21 +113,26 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         self._redo = {}                  # page -> function that draws its figure again
         self._reset()
 
-        self._build_ribbon()
+        self._listed = None              # the entry of this project in the list of recent projects
+        self._build_commands()
         self._build_documents()
         self._build_explorer()
         self._build_properties()
-        self._build_messages()
+        self._build_frame()
         self._build_status()
         self._later = QTimer(self)       # one redraw after a run of changes to a spin box
         self._later.setSingleShot(True)
         self._later.setInterval(200)
         self._later.timeout.connect(self.redraw)
 
+        QShortcut(QKeySequence("Ctrl+K"), self).activated.connect(self.search)
+        QShortcut(QKeySequence("F1"), self).activated.connect(self.show_manual)
+        for n, page in enumerate(PAGES, 1):
+            QShortcut(QKeySequence(f"Alt+{n}"), self).activated.connect(lambda p=page: self.show_page(p))
         QShortcut(QKeySequence.Save, self).activated.connect(self.save_project)
         QShortcut(QKeySequence.Open, self).activated.connect(self.open_project)
         QShortcut(QKeySequence("Ctrl+Shift+S"), self).activated.connect(lambda: self.save_project(save_as=True))
-        self.log(f"LithoLog Studio {__version__} ready. Open borehole data (Home ▸ Open data) or the tutorial project.")
+        self.log(f"LithoLog Studio {__version__} ready. Open borehole data (Home, Import borehole data) or the tutorial project.")
 
     def _reset(self):
         """Forget everything that belongs to the open project."""
@@ -139,242 +148,197 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         self._current_map = None
         self._redo.clear()
 
-    def _build_ribbon(self):
-        r = Ribbon(self)
-        self.ribbon = r
-        # --- Home Tab ---
-        home = r.page("Home")
-        r.group(home, "Project file", [
-            ("proj_open", "mdi6.folder-star-outline", "Open project",  self.open_project, False),
-            ("proj_save", "mdi6.content-save-outline", "Save project",  self.save_project, False),
-            ("proj_saveas", "mdi6.content-save-edit-outline", "Save as…",  lambda: self.save_project(save_as=True), False),
-        ])
-        r.group(home, "Data", [
-            ("open", "mdi6.folder-open-outline", "Open data",  self.open_data, False),
-            ("legend", "mdi6.palette-outline", "Legend",  self.open_legend, False),
-            ("boundary", "mdi6.vector-polygon", "Boundary",  self.open_boundary, False),
-            ("dem", "mdi6.terrain", "DEM",  self.open_dem, False),
-            ("demget", "mdi6.cloud-download-outline", "Download\nDEM",  self.download_dem, False),
-            ("demo", "mdi6.school-outline", "Tutorial\nproject",  self.open_demo, False),
-        ])
-        r.group(home, "Output", [
-            ("shot", "mdi6.camera-outline", "Save image",  self.save_image, False),
-            ("pdf", "mdi6.file-pdf-box", "Save page",  self.save_page, False),
-            ("savedata", "mdi6.microsoft-excel", "Save data",  self.save_data, False),
-            ("dossier", "mdi6.folder-zip-outline", "Project\nDossier",  self.export_project_dossier, False),
-        ])
-        bh = r.page("Boreholes")
-        r.group(bh, "Logs", [
-            ("log", "mdi6.format-list-text", "Strip log",  self.show_striplog, False),
-            ("logs", "mdi6.file-multiple-outline", "All logs (PDF)",  self.export_all_logs, False),
-        ])
-        r.group(bh, "Check", [
-            ("validate", "mdi6.check-decagram-outline", "Validate data",  self.validate, False),
-        ])
-        r.group(bh, "Geotechnical", [
-            ("uscs", "mdi6.earth", "USCS Soil",  self.dialog_uscs, False),
-            ("spt", "mdi6.hammer", "SPT N60",  self.dialog_spt, False),
-            ("rqd", "mdi6.shield-check-outline", "Deere RQD",  self.dialog_rqd, False),
-            ("las", "mdi6.chart-bell-curve", "CWLS LAS",  self.open_las, False),
-        ])
-        r.group(bh, "Surveys & Drilling", [
-            ("survey", "mdi6.compass-rose", "3D Survey",  self.dialog_survey, False),
-            ("casing", "mdi6.pipe", "Well Casing",  self.dialog_construction, False),
-        ])
-        sec = r.page("Sections")
-        r.group(sec, "Cross-section", [
-            ("section", "mdi6.chart-timeline-variant", "New section",  self.new_section, False),
-        ])
-        r.group(sec, "Fence", [
-            ("fence", "mdi6.fence", "Fence diagram",  self.show_fence, False),
-        ])
-        mp = r.page("Maps")
-        r.group(mp, "Contour maps", [
-            ("map", "mdi6.map-outline", "New map",  self.new_map, False),
-        ])
-        r.group(mp, "Export", [
-            ("asc", "mdi6.grid", "Grid (.asc)",  self.export_grid, False),
-            ("surpac_str", "mdi6.vector-polyline", "Surpac (.str)",  self.dialog_surpac_str, False),
-            ("surpac_dtm", "mdi6.vector-triangle", "Surpac (.dtm)",  self.dialog_surpac_dtm, False),
-        ])
-        md = r.page("3D Model")
-        r.group(md, "Model", [
-            ("build", "mdi6.cube-outline", "Build model",  self.build_model, False),
-        ])
-        r.group(md, "Layers", [
-            ("layers", "mdi6.palette-swatch-outline", "Layer\nproperties",  lambda: self.layer_properties(), False),
-        ])
-        r.group(md, "Horizon controls", [
-            ("influence", "mdi6.tune-variant", "Borehole\ninfluence",  self.influence_settings, False),
-            ("constraints", "mdi6.vector-polyline-edit", "Constraints",  self.load_constraints, False),
-        ])
-        r.group(md, "Mining & Earthworks", [
-            ("blk", "mdi6.cube-unfolded", "Block Model",  self.dialog_block_model, False),
-            ("gt", "mdi6.chart-areaspline", "Grade-Tonnage",  self.dialog_grade_tonnage, False),
-            ("cutfill", "mdi6.ruler-square", "Cut & Fill",  self.dialog_cut_fill, False),
-            ("comp", "mdi6.chart-bar", "Compositing",  self.dialog_composite, False),
-            ("pit", "mdi6.stairs-down", "Ultimate\npit",  self.dialog_pit, False),
-        ])
-        r.group(md, "Look from", [
-            ("v_iso", "mdi6.axis-arrow", "Oblique",  lambda: self.view("iso_sw"), False),
-            ("v_ne", "mdi6.rotate-3d-variant", "Oblique NE",  lambda: self.view("iso_ne"), False),
-            ("v_top", "mdi6.arrow-collapse-down", "Top",  lambda: self.view("top"), False),
-            ("v_front", "mdi6.arrow-up-bold-box-outline", "Front",  lambda: self.view("front"), False),
-            ("v_back", "mdi6.arrow-down-bold-box-outline", "Back",  lambda: self.view("back"), False),
-            ("v_left", "mdi6.arrow-right-bold-box-outline", "Left",  lambda: self.view("left"), False),
-            ("v_right", "mdi6.arrow-left-bold-box-outline", "Right",  lambda: self.view("right"), False),
-        ], compact=True)
-        r.group(md, "Tools", [
-            ("clip", "mdi6.content-cut", "Cut plane",  self.toggle_clip, True),
-            ("units", "mdi6.cube-outline", "Show\nunits",  self.show_units, False),
-        ])
-        r.group(md, "Export", [
-            ("html", "mdi6.web", "3D web page",  self.export_html, False),
-            ("mesh", "mdi6.cube-send", "Solids (OBJ/STL)",  self.export_meshes, False),
-            ("vtk", "mdi6.database-export-outline", "ParaView",  self.export_vtk, False),
-            ("csv", "mdi6.table-arrow-right", "Volumes",  self.export_volumes, False),
-            ("dxf", "mdi6.drawing", "AutoCAD DXF",  self.export_dxf, False),
-            ("kmz", "mdi6.google-earth", "Google Earth",  self.export_kmz_action, False),
-        ])
-        an = r.page("Analysis")
-        r.group(an, "Groundwater", [
-            ("aquifer", "mdi6.water-outline", "Aquifer &\nstorage",  self.aquifer, False),
-            ("recharge", "mdi6.weather-pouring", "Recharge\n(WTF)",  self.recharge, False),
-        ])
-        r.group(an, "3D properties", [
-            ("prop", "mdi6.chart-bubble", "Property\nmodel",  self.property_model, False),
-            ("strat", "mdi6.layers-outline", "Stratigraphy\nmodel",  self.strat_model, False),
-        ])
-        r.group(an, "Chemistry", [
-            ("chem", "mdi6.flask-round-bottom-outline", "Hydro-\nchemistry",  self.hydrochemistry, False),
-        ])
-        r.group(an, "Structure", [
-            ("fract", "mdi6.compass-outline", "Fractures",  self.show_fractures, False),
-        ])
-        r.group(an, "Quality", [
-            ("crossval", "mdi6.check-decagram", "Cross-\nvalidation",  self.cross_validation, False),
-        ])
-        vw = r.page("View")
-        r.group(vw, "Theme", [
-            ("th_dark", "mdi6.weather-night", "Dark",  lambda: self.set_theme("dark"), False),
-            ("th_light", "mdi6.white-balance-sunny", "Light",  lambda: self.set_theme("light"), False),
-        ])
-        r.group(vw, "3D background", [
-            ("bg_theme", "mdi6.gradient-vertical", "Theme",  lambda: self.set_bg("theme"), False),
-            ("bg_white", "mdi6.square-outline", "White",  lambda: self.set_bg("white"), False),
-            ("bg_sky", "mdi6.weather-partly-cloudy", "Sky",  lambda: self.set_bg("sky"), False),
-            ("bg_black", "mdi6.square", "Black",  lambda: self.set_bg("black"), False),
-        ])
-        r.group(vw, "Show", [
-            ("sh_legend", "mdi6.format-list-bulleted-type", "Legend bar",  self.toggle_legend, True),
-            ("sh_grid", "mdi6.axis-arrow-info", "Axes grid",  self.toggle_grid, True),
-            ("sh_terrain", "mdi6.terrain", "Terrain\n(DEM)",  self.toggle_terrain, True),
-        ])
-        r.group(vw, "Views", [
-            ("vw_iso", "mdi6.axis-arrow", "Oblique",  lambda: self.view("iso_sw"), False),
-            ("vw_front", "mdi6.arrow-up-bold-box-outline", "Front",  lambda: self.view("front"), False),
-            ("vw_back", "mdi6.arrow-down-bold-box-outline", "Back",  lambda: self.view("back"), False),
-            ("vw_left", "mdi6.arrow-right-bold-box-outline", "Left\nside",  lambda: self.view("left"), False),
-            ("vw_right", "mdi6.arrow-left-bold-box-outline", "Right\nside",  lambda: self.view("right"), False),
-            ("vw_top", "mdi6.arrow-collapse-down", "Top",  lambda: self.view("top"), False),
-        ])
-        r.group(vw, "Rendering", [
-            ("rn_grain", "mdi6.texture-box", "Rock\ntexture",  lambda on: self.set_texture("grain", on), True),
-            ("rn_pattern", "mdi6.view-grid-outline", "Pattern\ntexture",  lambda on: self.set_texture("pattern", on), True),
-            ("rn_vivid", "mdi6.palette", "Vivid\ncolour",  lambda on: self.set_look("vivid", on), True),
-            ("rn_edges", "mdi6.vector-polyline", "Contact\nlines",  lambda on: self.set_look("edges", on), True),
-            ("rn_smooth", "mdi6.blur", "Smooth\nsurfaces",  lambda on: self.set_look("smooth", on), True),
-            ("rn_lights", "mdi6.lightbulb-on-outline", "Studio\nlighting",  lambda on: self.set_look("lights", on), True),
-        ])
-        # Set default look buttons
+    def _build_commands(self):
+        """The tools of each page. A tool is (key, icon, name, function, can be ticked); a key alone repeats a tool."""
+        r = self.ribbon = Commands()
+        r.strip("Home", [
+            ("proj_save", "mdi6.content-save-outline", "Save project", self.save_project),
+            ("proj_saveas", "mdi6.content-save-edit-outline", "Save as", lambda: self.save_project(save_as=True)),
+            ("proj_open", "mdi6.folder-open-outline", "Open project", self.open_project),
+            ("open", "mdi6.file-import-outline", "Import boreholes", self.open_data),
+            ("legend", "mdi6.palette-outline", "Legend file", self.open_legend),
+            ("boundary", "mdi6.vector-polygon", "Boundary", self.open_boundary),
+            Menu("Terrain", "mdi6.terrain", [
+                ("dem", "mdi6.terrain", "Open an elevation model", self.open_dem),
+                ("demget", "mdi6.cloud-download-outline", "Download Copernicus 30 m elevations", self.download_dem)]),
+            ("demo", "mdi6.school-outline", "Tutorial project", self.open_demo),
+        ], export=("Export", [
+            ("dossier", "mdi6.folder-zip-outline", "Project dossier", self.export_project_dossier),
+            ("savedata", "mdi6.microsoft-excel", "Data workbook", self.save_data),
+        ]))
+        r.strip("Boreholes", [
+            ("import", "mdi6.file-import-outline", "Import data", self.open_data),
+            ("validate", "mdi6.check-circle-outline", "Validate", self.validate),
+            ("log", "mdi6.text-box-outline", "Strip log", self.show_striplog),
+            ("casing", "mdi6.pipe", "Well casing", self.dialog_construction),
+            ("survey", "mdi6.vector-curve", "3D survey", self.dialog_survey),
+            ("spt", "mdi6.hammer", "SPT N60", self.dialog_spt),
+            ("rqd", "mdi6.view-sequential-outline", "RQD", self.dialog_rqd),
+            ("uscs", "mdi6.grain", "USCS soil", self.dialog_uscs),
+            ("las", "mdi6.chart-bell-curve", "LAS curves", self.open_las),
+        ], export=("Export PDF", [
+            ("pdf", "mdi6.file-pdf-box", "This page as PDF or SVG", self.save_page),
+            ("logs", "mdi6.file-multiple-outline", "All strip logs in one PDF", self.export_all_logs),
+            ("shot", "mdi6.image-outline", "Picture of a set size", self.save_image),
+        ]))
+        r.strip("Sections", [
+            ("section", "mdi6.plus", "New section", self.new_section),
+            ("fence", "mdi6.fence", "Fence diagram", self.show_fence),
+        ], export=("Export PDF", ["pdf", "shot"]))
+        r.strip("Maps", [
+            ("map", "mdi6.plus", "New map", self.new_map),
+        ], export=("Export map", [
+            "pdf", "shot", None,
+            ("asc", "mdi6.grid", "Grid (.asc)", self.export_grid),
+            ("surpac_str", "mdi6.vector-polyline", "Surpac strings (.str)", self.dialog_surpac_str),
+            ("surpac_dtm", "mdi6.vector-triangle", "Surpac surface (.dtm)", self.dialog_surpac_dtm),
+        ]))
+        r.strip("3D Model", [
+            ("build", "mdi6.cube-outline", "Build model", self.build_model),
+            ("clip", "mdi6.box-cutter", "Cut plane", self.toggle_clip, True),
+            Menu("Look from", "mdi6.rotate-3d-variant", [
+                ("v_iso", "mdi6.axis-arrow", "South-west, oblique", lambda: self.view("iso_sw")),
+                ("v_ne", "mdi6.rotate-3d-variant", "North-east, oblique", lambda: self.view("iso_ne")),
+                ("v_top", "mdi6.arrow-collapse-down", "Top", lambda: self.view("top")),
+                ("v_front", "mdi6.arrow-up-bold-box-outline", "Front", lambda: self.view("front")),
+                ("v_back", "mdi6.arrow-down-bold-box-outline", "Back", lambda: self.view("back")),
+                ("v_left", "mdi6.arrow-right-bold-box-outline", "Left side", lambda: self.view("left")),
+                ("v_right", "mdi6.arrow-left-bold-box-outline", "Right side", lambda: self.view("right"))]),
+            ("layers", "mdi6.layers-edit", "Layers", lambda: self.layer_properties()),
+            Menu("Horizons", "mdi6.layers-outline", [
+                ("influence", "mdi6.tune-variant", "Influence of the boreholes", self.influence_settings),
+                ("constraints", "mdi6.vector-polyline-edit", "Constraints", self.load_constraints)]),
+            Menu("Mining", "mdi6.pickaxe", [
+                ("blk", "mdi6.cube-unfolded", "Block model", self.dialog_block_model),
+                ("gt", "mdi6.chart-areaspline", "Grade and tonnage", self.dialog_grade_tonnage),
+                ("comp", "mdi6.chart-bar", "Compositing", self.dialog_composite),
+                ("pit", "mdi6.stairs-down", "Ultimate pit", self.dialog_pit),
+                ("cutfill", "mdi6.ruler-square", "Cut and fill", self.dialog_cut_fill)]),
+            ("units", "mdi6.format-paint", "Lithology view", self.show_units),
+        ], export=("Export model", [
+            "shot",
+            ("html", "mdi6.web", "3D web page", self.export_html),
+            ("mesh", "mdi6.cube-send", "Solids (OBJ, STL)", self.export_meshes),
+            ("vtk", "mdi6.database-export-outline", "ParaView", self.export_vtk),
+            ("dxf", "mdi6.drawing", "AutoCAD DXF", self.export_dxf),
+            ("kmz", "mdi6.google-earth", "Google Earth", self.export_kmz_action),
+            ("csv", "mdi6.table-arrow-right", "Volumes", self.export_volumes),
+        ]))
+        r.strip("Analysis", [
+            ("chem", "mdi6.flask-outline", "Hydrochemistry", self.hydrochemistry),
+            ("aquifer", "mdi6.water-outline", "Aquifer and storage", self.aquifer),
+            ("recharge", "mdi6.weather-pouring", "Recharge", self.recharge),
+            ("prop", "mdi6.chart-bubble", "Property model", self.property_model),
+            ("strat", "mdi6.layers-triple-outline", "Stratigraphy model", self.strat_model),
+            ("fract", "mdi6.compass-outline", "Fractures", self.show_fractures),
+            ("crossval", "mdi6.check-decagram-outline", "Cross-validation", self.cross_validation),
+        ], export=("Export", ["pdf", "shot", "savedata"]))
+        r.strip("View", [
+            ("th_light", "mdi6.white-balance-sunny", "Light", lambda: self.set_theme("light")),
+            ("th_dark", "mdi6.weather-night", "Dark", lambda: self.set_theme("dark")),
+            Menu("3D background", "mdi6.gradient-vertical", [
+                ("bg_theme", "mdi6.gradient-vertical", "Navy", lambda: self.set_bg("theme")),
+                ("bg_white", "mdi6.square-outline", "White", lambda: self.set_bg("white")),
+                ("bg_sky", "mdi6.weather-partly-cloudy", "Sky", lambda: self.set_bg("sky")),
+                ("bg_black", "mdi6.square", "Black", lambda: self.set_bg("black"))]),
+            ("sh_legend", "mdi6.format-list-bulleted-type", "Legend bar", self.toggle_legend, True),
+            ("sh_grid", "mdi6.axis-arrow-info", "Axes", self.toggle_grid, True),
+            ("sh_terrain", "mdi6.terrain", "Terrain", self.toggle_terrain, True),
+            Menu("Look from", "mdi6.rotate-3d-variant", ["v_iso", "v_ne", "v_top", "v_front", "v_back", "v_left", "v_right"]),
+            Menu("Rendering", "mdi6.palette-outline", [
+                ("rn_grain", "mdi6.texture-box", "Rock texture", lambda on: self.set_texture("grain", on), True),
+                ("rn_pattern", "mdi6.view-grid-outline", "Print patterns", lambda on: self.set_texture("pattern", on), True),
+                None,
+                ("rn_vivid", "mdi6.palette", "Vivid colours", lambda on: self.set_look("vivid", on), True),
+                ("rn_edges", "mdi6.vector-polyline", "Contact lines", lambda on: self.set_look("edges", on), True),
+                ("rn_smooth", "mdi6.blur", "Smooth surfaces", lambda on: self.set_look("smooth", on), True),
+                ("rn_lights", "mdi6.lightbulb-on-outline", "Studio lighting", lambda on: self.set_look("lights", on), True)]),
+        ], export=("Export picture", ["shot"]))
         for k in ("sh_legend", "sh_grid", "rn_smooth"):
-            if k in r.buttons:
-                r.buttons[k].setChecked(True)
-        self.setMenuWidget(r)
+            r.buttons[k].setChecked(True)
 
+    def _empty(self, icon, title, text, button, call):
+        """A page with nothing on it yet; without a project its button opens one."""
+        w = EmptyPage(icon, title, text, button, lambda: call() if self.project is not None else self.open_data())
+        self._empties.append((w, button))
+        return w
 
     def _build_documents(self):
-        self.docs = QTabWidget()
-        self.docs.setObjectName("Documents")
-        self.docs.setDocumentMode(True)
-        
+        self._empties = []
+        self.docs = Documents()
         self.viewer = Viewer3D(self)
         self.viewer.message.connect(self.log)
         self.viewer.legend.edit_requested.connect(self.layer_properties)
         self.viewer.legend.visibility_changed.connect(self._set_unit_visible)
-        
-        self.doc_log = FigureDoc("Select a borehole in the Project panel and click Boreholes ▸ Strip log.")
-        self.doc_sec = FigureDoc("Sections ▸ New section to draw a cross-section.")
-        self.doc_fence = FigureDoc("Sections ▸ Fence diagram.")
-        self.doc_map = FigureDoc("Maps ▸ New map to draw a contour map.")
-        self.doc_chem = ChemDoc()
+        self.viewer.set_empty(self._empty("mdi6.cube-outline", "No 3D model yet", "The model is built from the lithology of the "
+                                          "boreholes.", "Build 3D model", self.build_model))
+
+        def page(*spec):
+            return FigureDoc(empty=self._empty(*spec))
+        self.doc_log = page("mdi6.text-box-outline", "No strip log yet", "Lithology, description, tests and well construction of one "
+                            "borehole on a printed page.", "Draw a strip log", self.show_striplog)
+        self.doc_well = page("mdi6.pipe", "No well drawn yet", "Casing, screens and seals of a well, or the paths of surveyed holes.",
+                             "Draw the well", self.dialog_construction)
+        self.doc_sec = page("mdi6.chart-timeline-variant", "No section yet", "Choose the boreholes in order along the line; the layers "
+                            "between them are correlated.", "New section", self.new_section)
+        self.doc_fence = page("mdi6.fence", "No fence diagram yet", "Sections between neighbouring boreholes in one view.",
+                              "Draw the fence", self.show_fence)
+        self.doc_map = page("mdi6.map-outline", "No map yet", "Contours of the ground, water level, or the top, base and thickness "
+                            "of a layer.", "New map", self.new_map)
+        self.doc_fract = page("mdi6.compass-outline", "No fractures yet", "Needs a Fractures sheet in the data.", "Draw the fractures",
+                              self.show_fractures)
+        self.doc_valid = page("mdi6.check-decagram-outline", "Not validated yet", "Leaves out each borehole in turn and compares it with "
+                              "the model of the others.", "Run cross-validation", self.cross_validation)
+        self.doc_chem = ChemDoc(self._empty("mdi6.flask-outline", "No water samples yet", "Excel or CSV with the ions in mg/L, one "
+                                            "sample per row.", "Open water samples", self.open_chemistry))
         self.doc_chem.open_requested.connect(self.open_chemistry)
-        self.doc_fract = FigureDoc("Analysis ▸ Fractures (needs a Fractures sheet in the data).")
-        self.doc_valid = FigureDoc("Analysis ▸ Cross-validation: how well the model predicts each borehole.")
-        self.doc_mining = GradeDoc()
+        self.doc_mining = GradeDoc(self._empty("mdi6.cube-unfolded", "No block model yet", "Estimates the grades of the Assays sheet "
+                                               "in blocks.", "Block model", self.dialog_block_model))
         self.doc_mining.show_blocks.connect(self.show_grades_3d)
-        self.doc_well = FigureDoc("Boreholes ▸ Well Casing draws the selected well; 3D Survey the paths of the holes.")
-        
-        self._doc_icons = {
-            "3D Model": "mdi6.cube-outline",
-            "Strip Log": "mdi6.format-list-text",
-            "Wells and Survey": "mdi6.pipe",
-            "Cross-Section": "mdi6.chart-timeline-variant",
-            "Fence": "mdi6.fence",
-            "Map": "mdi6.map-outline",
-            "Chemistry": "mdi6.flask-round-bottom-outline",
-            "Fractures": "mdi6.compass-outline",
-            "Validation": "mdi6.check-decagram",
-            "Mining": "mdi6.chart-areaspline",
-        }
-        
-        self.start = StartPage([
-            ("mdi6.school-outline", "Tutorial project", "A synthetic site of 16 boreholes to try every tool", self.open_demo),
-            ("mdi6.folder-open-outline", "Open borehole data", "Excel workbook, AGS4, CSV folder or GMS text", self.open_data),
-            ("mdi6.folder-star-outline", "Open a project", "A .litholog file with your data, model and colours", self.open_project),
-            ("mdi6.microsoft-excel", "New workbook", "An empty template with example rows to fill in", self.new_workbook),
-        ])
+        self.start = StartPage()
         self.start.open_recent.connect(self.open_path)
-        self._doc_icons["Start"] = "mdi6.home-outline"
-
-        for name, w in [
-            ("Start", self.start),
-            ("3D Model", self.viewer),
-            ("Strip Log", self.doc_log),
-            ("Wells and Survey", self.doc_well),
-            ("Cross-Section", self.doc_sec),
-            ("Fence", self.doc_fence),
-            ("Map", self.doc_map),
-            ("Chemistry", self.doc_chem),
-            ("Fractures", self.doc_fract),
-            ("Validation", self.doc_valid),
-            ("Mining", self.doc_mining),
-        ]:
-            ic = theme.icon(self._doc_icons.get(name, "mdi6.file-outline"), color=theme.TEXT_DIM)
-            self.docs.addTab(w, ic, name)
-            
-        self.setCentralWidget(self.docs)
-
-    def _dock(self, title, widget, area, icon=None):
-        d = QDockWidget(title, self)
-        d.setObjectName(title)
-        d.setWidget(widget)
-        if icon:
-            d.setWindowIcon(theme.icon(icon, color=theme.TEXT_DIM))
-        self.addDockWidget(area, d)
-        return d
+        self.start.tutorial.connect(self.open_demo)
+        self.start.go_on.connect(lambda: self.show_page("3D Model"))
+        for w, name, *pages in (
+                (self.start, "Start", "Home"), (self.viewer, "3D Model", "3D Model", "View"), (self.doc_log, "Strip Log", "Boreholes"),
+                (self.doc_well, "Wells and Survey", "Boreholes"), (self.doc_sec, "Cross-Section", "Sections"),
+                (self.doc_fence, "Fence", "Sections"), (self.doc_map, "Map", "Maps"), (self.doc_chem, "Chemistry", "Analysis"),
+                (self.doc_fract, "Fractures", "Analysis"), (self.doc_valid, "Validation", "Analysis"),
+                (self.doc_mining, "Mining", "3D Model")):
+            self.docs.add(w, name, *pages)
+        self._tool_of = {self.doc_log: "log", self.doc_well: "casing", self.doc_fence: "fence", self.doc_chem: "chem",
+                         self.doc_fract: "fract", self.doc_valid: "crossval"}
+        self.docs.changed.connect(self._page_changed)
 
     def _build_explorer(self):
+        self.home_panel = HomePanel(
+            [("mdi6.folder-open-outline", "Open project", "Ctrl+O", self.open_project),
+             ("mdi6.file-import-outline", "Import borehole data", "", self.open_data),
+             ("mdi6.table-plus", "New workbook", "", self.new_workbook),
+             ("mdi6.school-outline", "Tutorial project", "", self.open_demo)],
+            [("mdi6.file-document-outline", "Documentation", "F1", self.show_manual),
+             ("mdi6.text-box-check-outline", "Release notes", "", self.show_release_notes)])
+        self.home_panel.place_chosen.connect(self.start.show_place)
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setIndentation(14)
+        self.tree.setIconSize(QSize(18, 18))
         self.tree.itemChanged.connect(self._tree_changed)
         self.tree.itemDoubleClicked.connect(self._tree_double)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_menu)
-        
-        dock = self._dock("Project", self.tree, Qt.LeftDockWidgetArea)
-        dock.setMinimumWidth(270)
+        panel = QWidget()
+        v = QVBoxLayout(panel)
+        v.setContentsMargins(12, 14, 6, 8)
+        v.setSpacing(8)
+        self.panel_title = QLabel("No project open")
+        self.panel_title.setObjectName("PanelTitle")
+        self.panel_title.setWordWrap(True)
+        v.addWidget(self.panel_title)
+        v.addWidget(self.tree, 1)
+        self.left = SidePanel(250)
+        self.left.add(self.home_panel, "Home")
+        self.left.add(panel, *PAGES[1:])
         self._refresh_tree()
 
     def _build_properties(self):
@@ -560,32 +524,164 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         
         sc = QScrollArea()
         sc.setWidgetResizable(True)
+        w.setObjectName("SideInner")
         sc.setWidget(w)
-        dock = self._dock("Properties", sc, Qt.RightDockWidgetArea)
-        dock.setMinimumWidth(410)
+        self.right = SidePanel(390)
+        self.right.add(sc, "3D Model")
 
-    def _build_messages(self):
+    def _build_frame(self):
+        """Top bar, tools of the page, and the panels on both sides of the drawing."""
+        self.top = TopBar(PAGES)
+        self.top.page_chosen.connect(self.show_page)
+        self.top.tools["search"].clicked.connect(lambda _=False: self.search())
+        self.top.tools["help"].setMenu(self._help_menu())
+        self.top.tools["settings"].setMenu(self._settings_menu())
+        self.palette_box = Palette(self)
+        head = QWidget()
+        v = QVBoxLayout(head)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        v.addWidget(self.top)
+        v.addWidget(self.ribbon)
+        self.setMenuWidget(head)
+
         self.msgs = QPlainTextEdit()
         self.msgs.setReadOnly(True)
         self.msgs.setMaximumBlockCount(2000)
-        d = self._dock("Messages", self.msgs, Qt.BottomDockWidgetArea)
-        d.setMaximumHeight(150)
+        self.msgs.hide()
+        middle = QSplitter(Qt.Vertical)
+        middle.addWidget(self.docs)
+        middle.addWidget(self.msgs)
+        middle.setStretchFactor(0, 1)
+        middle.setSizes([800, 150])
+        self.split = QSplitter(Qt.Horizontal)
+        for part in (self.left, middle, self.right):
+            self.split.addWidget(part)
+        self.split.setStretchFactor(1, 1)
+        for sp in (middle, self.split):
+            sp.setHandleWidth(1)
+            sp.setChildrenCollapsible(False)
+        self.docs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.docs.setMinimumWidth(360)
+        self.split.setSizes([self.left.wide, 1000, self.right.wide])
+        self.setCentralWidget(self.split)
+
+    def _help_menu(self):
+        m = QMenu(self)
+        m.addAction("User manual", self.show_manual).setShortcut("F1")
+        m.addAction("Keyboard shortcuts", self.show_shortcuts)
+        m.addAction("Release notes", self.show_release_notes)
+        m.addSeparator()
+        m.addAction("About LithoLog Studio", self.show_about)
+        return m
+
+    def _settings_menu(self):
+        m, group = QMenu(self), QActionGroup(self)
+        self._modes = {}
+        for mode, text in (("light", "Light"), ("dark", "Dark")):
+            a = self._modes[mode] = QAction(text, self, checkable=True, checked=theme.MODE == mode)
+            a.triggered.connect(lambda _=False, x=mode: self.set_theme(x))
+            group.addAction(a)
+            m.addAction(a)
+        m.addSeparator()
+        self.show_msgs = QAction("Show messages", self, checkable=True)
+        self.show_msgs.toggled.connect(self._toggle_messages)
+        m.addAction(self.show_msgs)
+        m.addAction("Folder with logs and previews", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(crash_log_path().parent))))
+        return m
+
+    def _toggle_messages(self, on):
+        self.msgs.setVisible(on)
+        self.msg_btn.setChecked(on)
+        self.show_msgs.setChecked(on)
+
+    # -- pages and search ------------------------------------------------------------------------
+
+    def show_page(self, page):
+        """Go to a page of the top bar."""
+        self.docs.show_page(page)
+        if page == "Boreholes" and self.project is not None and self.docs.currentWidget() is self.doc_log and not self.doc_log.filled:
+            self.show_striplog()
+
+    def _page_changed(self, doc):
+        page = self.docs.page
+        self.top.show_page(page)
+        self.left.show_page(page)
+        self.right.show_page(page)
+        self.ribbon.show_page(page)
+        if page == "Home" and self.project is None:
+            self.ribbon.hide()
+        self.ribbon.mark(self._tool_of.get(doc))
+        if doc is self.start:
+            self.start.refresh()
+
+    def search(self):
+        """Find a tool, page, borehole or recent project by typing a part of its name."""
+        out = [(c.icon_name, c.text(), c.page, c.trigger) for c in self.ribbon.buttons.values()]
+        out += [("mdi6.arrow-right", f"Go to {p}", "Page", lambda p=p: self.show_page(p)) for p in PAGES]
+        for bid in self.project.ids if self.project is not None else []:
+            out.append(("mdi6.map-marker-outline", str(bid), "Strip log of the borehole", lambda b=bid: self.show_striplog(b)))
+        for row in recent()[:20]:
+            out.append(("mdi6.folder-outline", row.get("name") or Path(row["path"]).name, "Recent project",
+                        lambda p=row["path"]: self.open_path(p)))
+        self.palette_box.open(out)
+
+    # -- help --------------------------------------------------------------------------------------
+
+    def show_manual(self):
+        f = Path(__file__).resolve().parents[2] / "docs" / "LithoLog_Studio_User_Manual.pdf"
+        if not f.exists():
+            QMessageBox.information(self, "User manual", "The manual was not found beside the program.")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(f)))
+
+    def show_release_notes(self):
+        dl.TextDialog("Release notes", (DATA / "RELEASE_NOTES.md").read_text(encoding="utf-8"), self).exec()
+
+    def show_shortcuts(self):
+        rows = [("Ctrl+K", "Find a tool, borehole or project"), ("Ctrl+O", "Open a project"), ("Ctrl+S", "Save the project"),
+                ("Ctrl+Shift+S", "Save it under another name"), ("Alt+1 to Alt+7", "Go to a page of the top bar"),
+                ("Ctrl and the wheel", "Zoom a drawing"), ("Drag", "Move a drawing"), ("F1", "User manual")]
+        dl.TextDialog("Keyboard shortcuts", "\n".join(["| Keys | What they do |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows]),
+                      self, 460, 380).exec()
+
+    def show_about(self):
+        QMessageBox.about(self, "About LithoLog Studio", f"<h3>LithoLog Studio {__version__}</h3><p>Borehole logs, sections, maps, 3D "
+                          "geology, groundwater, water chemistry and grades.</p><p>Open source, MIT licence.</p>")
 
     def _build_status(self):
         sb = self.statusBar()
+        sb.setSizeGripEnabled(False)
         self.busy = QProgressBar()
-        self.busy.setMaximumWidth(180)
+        self.busy.setFixedSize(140, 6)
+        self.busy.setTextVisible(False)
         self.busy.setRange(0, 0)
         self.busy.hide()
-        
+        self.dot = QLabel()
+        self.dot.setFixedSize(10, 10)
+        self._set_dot(True)
         self.status = QLabel("Ready")
+        self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.msg_btn = QToolButton()
+        self.msg_btn.setObjectName("StatusTool")
+        self.msg_btn.setText("Messages")
+        self.msg_btn.setCheckable(True)
+        self.msg_btn.toggled.connect(self._toggle_messages)
+        sb.setContentsMargins(12, 0, 12, 0)
+        sb.addWidget(self.dot)
         sb.addWidget(self.status, 1)
         sb.addPermanentWidget(self.busy)
-        sb.addPermanentWidget(QLabel(f"  LithoLog {__version__}, open source (MIT)  "))
+        sb.addPermanentWidget(self.msg_btn)
+        sb.addPermanentWidget(QLabel(f"LithoLog Studio {__version__}   •   Open source (MIT)"))
+        self.docs.setCurrentWidget(self.start)
+
+    def _set_dot(self, ready):
+        """Green when the program is ready, orange while it works."""
+        self.dot.setStyleSheet(f"background: {'#16A34A' if ready else theme.ORANGE}; border-radius: 5px;")
 
     def log(self, text: str):
         self.msgs.appendPlainText(time.strftime("[%H:%M:%S] ") + str(text))
-        self.status.setText(str(text).splitlines()[0][:160] if str(text) else "")
+        self.status.setText(str(text).strip().splitlines()[0][:200] if str(text).strip() else "")
 
     def run(self, label: str, fn, done=None):
         """Run ``fn`` on a worker thread, then ``done(result)`` here. One job at a time."""
@@ -593,17 +689,20 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             self.log(f"{label}: wait until the present job has finished.")
             return False
         self.busy.show()
+        self._set_dot(False)
         self.log(label + " ...")
         job = Job(fn)
 
         def ok(res):
             self.busy.hide()
+            self._set_dot(True)
             self._job = None
             if done:
                 done(res)
 
         def bad(err):
             self.busy.hide()
+            self._set_dot(True)
             self._job = None
             first = str(err).split("\n\nTraceback")[0].strip()
             self.log(f"{label}: {first}")
@@ -621,7 +720,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
 
     def need_project(self) -> bool:
         if self.project is None:
-            QMessageBox.information(self, "LithoLog Studio", "Open borehole data first (Home ▸ Open data).")
+            QMessageBox.information(self, "LithoLog Studio", "Open borehole data first (Home, Import borehole data).")
             return False
         return True
 
@@ -674,7 +773,9 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
 
     def open_path(self, path):
         """A project or a borehole data file."""
-        if self._may_close():
+        if Path(path).resolve() == DEMO.resolve():
+            self.open_demo()
+        elif self._may_close():
             if str(path).lower().endswith((".litholog", ".llproj")):
                 self.load_project_file(path)
             else:
@@ -721,9 +822,6 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             self._reset()
             self.project = p
             self.project_path = None
-            if doc is None and Path(path) != Path(DEMO):
-                remember(path)
-            self.docs.setTabVisible(self.docs.indexOf(self.start), False)
             if self.docs.currentWidget() is self.start:
                 self.docs.setCurrentWidget(self.viewer)
             self.data_path, self.legend_path = str(path), str(legend) if legend else None
@@ -740,6 +838,8 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             self.p_usedem.setEnabled(self.dem is not None)
             if self.dem is None:
                 self.p_usedem.setChecked(False)
+            if doc is None:
+                self._list_project(path)
             self.setWindowTitle(f"LithoLog Studio - {p.name}")
             self._refresh_tree()
             self.log(f"Loaded {len(p.ids)} boreholes, {sum(bh.depth for bh in p):,.1f} m drilled.")
@@ -758,6 +858,26 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             if after:
                 after()
         self.run(f"Loading {Path(path).name}", work, done)
+
+    def _list_project(self, path):
+        """Enter the open project in the list of recent projects."""
+        p, self._listed = self.project, str(path)
+        used = dl.used_codes(p)
+        remember(path, name=p.name, boreholes=len(p.ids), colours=[p.legend.get(c).color for c in used[:6]])
+        self._list_model()
+
+    def _list_model(self):
+        """The number of units and a small picture of the 3D model, for the Start page."""
+        if self._listed is None:
+            return
+        if self.model is not None:
+            remember(self._listed, opened=False, model=len(self.model.codes))
+            try:
+                self.viewer.preview(thumbnail_path(self._listed))
+            except Exception as e:  # noqa: BLE001 - only the picture on the Start page is missing
+                self.log(f"No preview: {e}")
+        row = next((x for x in recent() if x["path"] == str(Path(self._listed).resolve())), None)
+        self.start.set_current(row)
 
     def _restore(self, doc, files):
         """What a project file holds besides the data and settings."""
@@ -851,6 +971,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             return False
         self.project_path = path
         self._saved_key = self._state_key()
+        self._list_project(path)
         self.log(f"Project saved to {path}")
         return True
 
@@ -878,7 +999,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         def after():
             self.project_path = str(path)
             self._saved_key = self._state_key()
-            remember(path)
+            self._list_project(path)
         self.load(doc["data"], legend=doc.get("legend"), name=doc.get("name"),
                   files={k: doc.get(k) for k in ("boundary", "dem", "constraints", "wells")}, doc=doc, after=after)
 
@@ -1043,14 +1164,13 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         t.blockSignals(True)
         t.clear()
         
+        for w, text in self._empties:
+            w.button.setText(text if self.project is not None else "Import borehole data")
+        self.panel_title.setText((self.project.name or "Project") if self.project else "No project open")
         if not self.project:
-            root = QTreeWidgetItem(t, ["No project open"])
-            root.setIcon(0, theme.icon("mdi6.briefcase-outline", color=theme.TEXT_DIM))
             t.blockSignals(False)
             return
-            
-        root = QTreeWidgetItem(t, [self.project.name or "Project"])
-        root.setIcon(0, theme.icon("mdi6.briefcase-outline", color=theme.ACCENT))
+        root = t.invisibleRootItem()
         
         sc = getattr(self.viewer, "scene_state", {})
         def scene_vis(kind, key):
@@ -1136,7 +1256,6 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             p_it = QTreeWidgetItem(root, ["Ultimate pit"])
             p_it.setIcon(0, theme.icon("mdi6.stairs-down", color=theme.ACCENT))
             checkable(p_it, ("scene", "pit"), "pit", "")
-        root.setExpanded(True)
         bh.setExpanded(len(self.project.ids) <= 40)
         lg.setExpanded(True)
         t.blockSignals(False)
@@ -1300,6 +1419,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         self._fill_horizons()
         self.redraw(reset_view=True)
         self.docs.setCurrentWidget(self.viewer)
+        self._list_model()
 
     def _redraw_soon(self, *_):
         self._later.start()
@@ -1457,8 +1577,9 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         self.ribbon.refresh_icons()
         self.p_influence.setIcon(theme.icon("mdi6.tune-variant"))
         self.p_cons.setIcon(theme.icon("mdi6.vector-polyline-edit"))
+        self.home_panel.apply_theme()
+        self._modes[theme.MODE].setChecked(True)
         for k in range(self.docs.count()):
-            self.docs.setTabIcon(k, theme.icon(self._doc_icons[self.docs.tabText(k)], color=theme.TEXT_DIM))
             w = self.docs.widget(k)
             if hasattr(w, "apply_theme"):
                 w.apply_theme()
@@ -1489,7 +1610,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         b = self.ribbon.buttons["sh_terrain"]
         if on and self.dem is None:
             b.setChecked(False)
-            QMessageBox.information(self, "Terrain", "Load an elevation model first (Home ▸ DEM).")
+            QMessageBox.information(self, "Terrain", "Load an elevation model first (Home, Terrain).")
             return
         if self.model is None:
             return

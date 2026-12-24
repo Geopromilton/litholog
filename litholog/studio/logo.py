@@ -1,5 +1,4 @@
-"""The LithoLog mark: an isometric block of strata (with a water-bearing layer)
-pierced by an amber borehole - a 3D lithology model in one glyph."""
+"""The LithoLog mark: three layers of ground seen from above, with a borehole through the top one."""
 from __future__ import annotations
 
 import pathlib
@@ -7,63 +6,39 @@ from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
-_BANDS = [
-    (0.1, "#A67C52", "#8C6642"),
-    (0.2, "#E8C9A6", "#CDB08E"),
-    (0.26, "#CFC3E6", "#B3A7CB"),
-    (0.1, "#3F9BE0", "#2F7FBF"),
-    (0.34, "#B98B80", "#9C7268"),
-]
+TOP, MIDDLE, LOW = "#FF9F1C", "#1BBBA8", "#DDEBF8"
+NAVY = "#03162B"
+
+
+def _sheets(cx, cy, half, gap, hole=True) -> str:
+    """Three layers seen from above, centred on ``cx``, ``cy``: the lower two show only their near edges."""
+    w, h, t = half, half * 0.52, half * 0.30
+    out = []
+    for k, colour in ((2, LOW), (1, MIDDLE)):
+        y = cy + (k - 1) * gap
+        out.append(f'<polygon points="{cx - w:.1f},{y:.1f} {cx:.1f},{y + h:.1f} {cx + w:.1f},{y:.1f} {cx + w:.1f},{y + t * 0.55:.1f} '
+                   f'{cx:.1f},{y + h + t:.1f} {cx - w:.1f},{y + t * 0.55:.1f}" fill="{colour}" stroke="{colour}"/>')
+    y = cy - gap
+    out.append(f'<polygon points="{cx:.1f},{y - h:.1f} {cx + w:.1f},{y:.1f} {cx:.1f},{y + h:.1f} {cx - w:.1f},{y:.1f}" fill="{TOP}" stroke="{TOP}"/>')
+    if hole:
+        out.append(f'<ellipse cx="{cx:.1f}" cy="{y:.1f}" rx="{w * 0.17:.1f}" ry="{h * 0.17:.1f}" fill="{NAVY}" stroke="none"/>')
+    return f'<g stroke-width="{half * 0.09:.1f}" stroke-linejoin="round">{"".join(out)}</g>'
 
 
 def svg(size: int = 256, background: bool = False) -> str:
-    """Square app icon as SVG text."""
-    top = [(128, 44), (212, 92), (128, 140), (44, 92)]
-    h = 92
-    parts = []
-    y = 0
-    for frac, cl, cr in _BANDS:
-        b = y + frac * h
-        a = y
-        parts.append(
-            f'<polygon points="44,{92 + a:.1f} 128,{140 + a:.1f} 128,{140 + b:.1f} 44,{92 + b:.1f}" fill="{cl}"/>'
-        )
-        parts.append(
-            f'<polygon points="128,{140 + a:.1f} 212,{92 + a:.1f} 212,{92 + b:.1f} 128,{140 + b:.1f}" fill="{cr}"/>'
-        )
-        y = b
-    pts = " ".join(f"{x},{y}" for x, y in top)
-    bg = (
-        '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E3440"/><stop offset="1" stop-color="#171A20"/></linearGradient></defs><rect x="6" y="6" width="244" height="244" rx="52" fill="url(#g)"/>'
-        if background
-        else ""
-    )
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 256 256">
-{bg}
-<g stroke="none">
-{''.join(parts)}
-<polygon points="{pts}" fill="#D9BE93"/>
-<polygon points="128,140 128,{140 + h:.0f}" />
-</g>
-<g fill="none" stroke="#1B1F26" stroke-opacity="0.35" stroke-width="2" stroke-linejoin="round">
-<polygon points="{pts}"/>
-<polyline points="44,92 44,{92 + h:.0f} 128,{140 + h:.0f} 212,{92 + h:.0f} 212,92"/>
-<line x1="128" y1="140" x2="128" y2="{140 + h:.0f}"/>
-</g>
-<line x1="128" y1="18" x2="128" y2="92" stroke="#F0A43A" stroke-width="9" stroke-linecap="round"/>
-<ellipse cx="128" cy="92" rx="13" ry="7.5" fill="#F0A43A"/>
-<ellipse cx="128" cy="92" rx="5.5" ry="3.2" fill="#1B1F26"/>
-</svg>"""
+    """The mark as SVG text, on a navy tile with ``background``."""
+    tile = f'<rect x="4" y="4" width="248" height="248" rx="54" fill="{NAVY}"/>' if background else ""
+    body = _sheets(128, 118, 82, 42) if background else _sheets(128, 118, 112, 55)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 256 256">\n{tile}{body}</svg>')
 
 
 def wordmark_svg(dark: bool = True) -> str:
     """Logo with the name, for headers and the README."""
-    text, dim = ("#E6E9EE", "#9AA3AF") if dark else ("#1E2530", "#5F6B7A")
+    text, dim = ("#F2F7FC", "#B9C8D8") if dark else ("#0B1B2B", "#56667A")
     mark = svg(256, background=True).split("\n", 1)[1].rsplit("</svg>", 1)[0]
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="820" height="200" viewBox="0 0 820 200">
 <g transform="translate(10,10) scale(0.703)">{mark}</g>
-<text x="210" y="112" font-family="Inter, Segoe UI, DejaVu Sans, sans-serif" font-size="78" font-weight="700"
- fill="{text}">Litho<tspan fill="#F0A43A">Log</tspan></text>
+<text x="210" y="112" font-family="Inter, Segoe UI, DejaVu Sans, sans-serif" font-size="78" font-weight="700" fill="{text}">LithoLog</text>
 <text x="214" y="156" font-family="Inter, Segoe UI, DejaVu Sans, sans-serif" font-size="21" letter-spacing="2.5"
  fill="{dim}">GEOLOGY · HYDROGEOLOGY · 3D MODELS</text>
 </svg>"""
@@ -81,21 +56,11 @@ def pixmap(size: int = 256, background: bool = False) -> QPixmap:
 
 
 def icon_svg(size: int) -> str:
-    """The mark for icons: it fills the square, and below 64 pixels it has fewer, stronger layers."""
+    """The mark for icons, on its navy tile. Below 64 pixels the layers are larger and the borehole is left out."""
     if size >= 64:
-        body = svg(size).split("\n", 1)[1]
-        return f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="12 10 232 232">\n{body}'
-    bands = [(0.30, "#C99C5F", "#A67B45"), (0.30, "#B9A6E0", "#927FBE"), (0.18, "#2F95E6", "#1F74BC"), (0.22, "#A9695B", "#874E42")]
-    parts, y = [], 0.0
-    for frac, left, right in bands:
-        a, y = y, y + frac * 118
-        parts.append(f'<polygon points="16,{76 + a:.1f} 128,{136 + a:.1f} 128,{136 + y:.1f} 16,{76 + y:.1f}" fill="{left}"/>'
-                     f'<polygon points="128,{136 + a:.1f} 240,{76 + a:.1f} 240,{76 + y:.1f} 128,{136 + y:.1f}" fill="{right}"/>')
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="4 0 248 258">{"".join(parts)}'
-            '<polygon points="128,16 240,76 128,136 16,76" fill="#EBCB95"/>'
-            '<polygon points="128,16 240,76 240,194 128,254 16,194 16,76" fill="none" stroke="#3A2E26" stroke-width="7" '
-            'stroke-linejoin="round"/>'
-            '<line x1="128" y1="8" x2="128" y2="78" stroke="#E8850C" stroke-width="26" stroke-linecap="round"/></svg>')
+        return svg(size, background=True)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 256 256">\n'
+            f'<rect width="256" height="256" rx="46" fill="{NAVY}"/>{_sheets(128, 118, 96, 50, hole=False)}</svg>')
 
 
 def icon_pixmap(size: int) -> QPixmap:
@@ -144,7 +109,7 @@ def write_assets(folder: str | pathlib.Path = "."):
     images = [_image(icon_pixmap(s)) for s in ICON_SIZES]           # each size drawn for itself, not shrunk
     images[-1].save(folder / "litholog.ico", sizes=[(s, s) for s in ICON_SIZES], append_images=images[:-1])
     for k in (100, 150, 200):                                         # screen scaling in per cent
-        side, small = PIL.Image.new("RGB", (164 * k // 100, 314 * k // 100), "#1E232C"), 55 * k // 100
+        side, small = PIL.Image.new("RGB", (164 * k // 100, 314 * k // 100), NAVY), 55 * k // 100
         mark = _image(icon_pixmap(124 * k // 100))
         side.paste(mark, ((side.width - mark.width) // 2, 70 * k // 100), mark)
         side.save(folder / f"installer_side_{k}.bmp")

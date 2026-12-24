@@ -103,6 +103,17 @@ class Viewer3D(QWidget):
 
     # -- frame -----------------------------------------------------------------------------------
 
+    def set_empty(self, widget):
+        """What stands in place of the view while there is nothing to see."""
+        self.empty = widget
+        self.layout().insertWidget(0, widget, 1)
+        self.plotter.interactor.hide()
+
+    def _filled(self, on):
+        if getattr(self, "empty", None) is not None and self.empty.isHidden() != on:
+            self.empty.setVisible(not on)
+            self.plotter.interactor.setVisible(on)
+
     def _orientation(self):
         try:
             self.plotter.add_axes(xlabel="E", ylabel="N", zlabel="Z", color=self._ink())
@@ -112,7 +123,7 @@ class Viewer3D(QWidget):
     def _ink(self):
         """Text colour that reads on the present background."""
         return {"white": "#1E2530", "sky": "#1E2530", "black": "#E6E9EE",
-                "graphite": "#E6E9EE"}.get(self.background, theme.TEXT)
+                "graphite": "#E6E9EE"}.get(self.background, theme.VIEW_INK)
 
     def apply_theme(self, render: bool = True, render_now: bool | None = None):
         bg = BACKGROUNDS.get(self.background)
@@ -141,6 +152,7 @@ class Viewer3D(QWidget):
         self.actors.clear()
         self.legend.set_items([])
         self._orientation()
+        self._filled(False)
 
     def world(self, xyz):
         """True coordinates to scene coordinates."""
@@ -150,6 +162,7 @@ class Viewer3D(QWidget):
 
     def set_frame(self, x, y, z, ve: float):
         """Centre and true limits of the scene."""
+        self._filled(True)
         self.bounds = np.array([min(x), max(x), min(y), max(y), min(z), max(z)], float)
         self.origin = np.array([np.mean(self.bounds[:2]), np.mean(self.bounds[2:4]), self.bounds[4]])
         self.ve = float(ve)
@@ -814,6 +827,45 @@ class Viewer3D(QWidget):
             plt.close(fig)
         base = Image.fromarray(img[..., :3]).convert("RGBA")
         return np.asarray(Image.alpha_composite(base, over).convert("RGB"))
+
+    def preview(self, path, size=(1300, 760)):
+        """A small picture of the ground with one corner taken out, on a clear background, for the Start page."""
+        from PIL import Image
+
+        from ..solid import build_solids
+
+        m, legend, project = self._model, self._legend, self._model.project
+        solids = build_solids(m, 1.0, "sw", per_horizon=getattr(m, "kind", "") == "horizon")
+        wide = max(np.ptp(self.bounds[:2]), np.ptp(self.bounds[2:4]), 1.0)
+        up = 0.27 * wide / max(np.ptp(self.bounds[4:]), 1.0)
+        p = pv.Plotter(off_screen=True, window_size=size, lighting="none")
+        try:
+            def world(xyz):
+                return (np.asarray(xyz, float).reshape(-1, 3) - self.origin) * [1, 1, up]
+            for s in solids:
+                mesh = solid_to_mesh(s, split=getattr(m, "kind", "") == "horizon")
+                mesh.points = world(mesh.points)
+                p.add_mesh(mesh, color=render.enhance(legend.get(s.code).color, 1.15, 1.04), ambient=0.42, diffuse=0.68, specular=0.04,
+                           smooth_shading=True, split_sharp_edges=False)
+            r = wide / 190
+            for bh in project:
+                if not (np.isfinite(bh.x) and np.isfinite(bh.y)) or bh.depth <= 0:
+                    continue
+                z = bh.elevation if bh.has_elevation else self._ground_at(bh.x, bh.y)
+                top, foot = world([[bh.x, bh.y, z], [bh.x, bh.y, z - bh.depth]])
+                p.add_mesh(pv.Tube(pointa=foot, pointb=top + [0, 0, 2 * r], radius=r * 0.62, n_sides=16), color="#FFFFFF", lighting=False)
+                p.add_mesh(pv.Cylinder(center=top + [0, 0, 1.8 * r], direction=(0, 0, 1), radius=2.7 * r, height=1.6 * r, resolution=40),
+                           color=theme.ORANGE, ambient=0.6, diffuse=0.5)
+            p.add_light(pv.Light(position=(-0.4, 0.9, 1.2), focal_point=(0, 0, 0), intensity=0.95, light_type="camera light"))
+            p.add_light(pv.Light(position=(1.2, 0.2, 0.6), focal_point=(0, 0, 0), intensity=0.35, light_type="camera light"))
+            p.view_vector((-0.72, -1.25, 0.72), viewup=(0, 0, 1))
+            p.reset_camera(render=False)
+            p.camera.zoom(1.25)
+            p.enable_anti_aliasing("ssaa")
+            img = Image.fromarray(p.screenshot(return_img=True, transparent_background=True)).convert("RGBA")
+            img.crop(img.getbbox()).save(path)
+        finally:
+            p.close()
 
     def _render(self, width: int, text_px: float, view: str | None = None):
         """The scene drawn again off screen, ``width`` pixels wide, with text and lines to match."""

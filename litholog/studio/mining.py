@@ -94,7 +94,7 @@ class MiningTools:
 
     def _need_grades(self) -> bool:
         if self.grades is None:
-            QMessageBox.information(self, "Block model", "Estimate a block model first (3D Model ▸ Block Model).")
+            QMessageBox.information(self, "Block model", "Estimate a block model first (3D Model, Mining, Block model).")
             return False
         return True
 

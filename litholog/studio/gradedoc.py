@@ -28,7 +28,7 @@ TABLES = ("Grade-tonnage table", "Search passes table", "Composites table")
 class GradeDoc(QWidget):
     show_blocks = Signal(str, object)     # element, cut-off or None
 
-    def __init__(self, parent=None):
+    def __init__(self, empty=None, parent=None):
         super().__init__(parent)
         self.gm = None
         self.title = ""
@@ -54,7 +54,7 @@ class GradeDoc(QWidget):
         top.addWidget(self.btn_fig)
         top.addWidget(self.btn_out)
         v.addLayout(top)
-        self.fig = FigureDoc("3D Model ▸ Block Model estimates the grades of the Assays sheet.")
+        self.fig = FigureDoc(empty=empty)
         self.table = QTableWidget()
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.hide()
@@ -66,6 +66,10 @@ class GradeDoc(QWidget):
         self.btn_fig.clicked.connect(self.save_figure)
         self.btn_out.clicked.connect(self.save_blocks)
         self._fill()
+
+    @property
+    def filled(self):
+        return self.gm is not None
 
     @property
     def figure(self):

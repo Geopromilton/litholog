@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSlider,
     QSpinBox,
+    QTextBrowser,
     QVBoxLayout,
 )
 
@@ -120,6 +121,23 @@ class Form(QDialog):
             QMessageBox.information(self, self.windowTitle(), str(e))
             return
         self.accept()
+
+
+class TextDialog(QDialog):
+    """A text to read, written in Markdown."""
+
+    def __init__(self, title, text, parent=None, width=640, height=560):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(width, height)
+        v = QVBoxLayout(self)
+        view = QTextBrowser()
+        view.setMarkdown(text)
+        view.setOpenExternalLinks(True)
+        v.addWidget(view)
+        b = QDialogButtonBox(QDialogButtonBox.Close)
+        b.rejected.connect(self.reject)
+        v.addWidget(b)
 
 
 class SectionDialog(Form):

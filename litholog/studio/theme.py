@@ -1,4 +1,4 @@
-"""LithoLog Studio look and feel: 'graphite' dark and 'daylight' light themes, amber accent.
+"""LithoLog Studio look and feel: a light and a dark theme, both with a navy top bar and teal buttons.
 
 The colour names below are module globals read at call time, so switching the
 theme (``set_mode``) and re-applying the style sheet updates the whole UI.
@@ -7,61 +7,59 @@ from __future__ import annotations
 from PySide6.QtGui import QColor, QPalette
 
 THEMES = {
-    'dark': dict(
-        ACCENT='#F0A43A',
-        ACCENT_2='#4FA3E0',
-        BG='#1B1F26',
-        PANEL='#232830',
-        PANEL_2='#2B313B',
-        BORDER='#363D48',
-        TEXT='#E6E9EE',
-        TEXT_DIM='#9AA3AF',
-        SELECT='#3A3122',
-        ALT='#262B34',
-        VIEW_BG_BOTTOM='#15181E',
-        VIEW_BG_TOP='#3A4353',
-        ON_ACCENT='#1B1F26',
-    ),
     'light': dict(
-        ACCENT='#D9861C',
+        ACCENT='#00796B',            # buttons, ticks and focus
         ACCENT_2='#1F6FB2',
-        BG='#EEF1F5',
+        BG='#EEF3F8',
         PANEL='#FFFFFF',
-        PANEL_2='#F4F6F9',
-        BORDER='#D3D9E1',
-        TEXT='#1E2530',
-        TEXT_DIM='#5F6B7A',
-        SELECT='#FBE7C8',
-        ALT='#F7F8FA',
-        VIEW_BG_BOTTOM='#FFFFFF',
-        VIEW_BG_TOP='#D5DEE9',
+        PANEL_2='#F4F7FB',
+        BORDER='#D3DDE8',
+        TEXT='#0B1B2B',
+        TEXT_DIM='#56667A',
+        SELECT='#A6F4E7',            # the chosen item of a list
+        ALT='#F7F9FC',
+        HEAD='#E1E8F1',              # headings of tables and settings
+        VIEW_BG_BOTTOM='#03162B',
+        VIEW_BG_TOP='#0B2C49',
+        VIEW_INK='#E3ECF5',
         ON_ACCENT='#FFFFFF',
+        HOVER='#00655A',
+    ),
+    'dark': dict(
+        ACCENT='#2CCDB6',
+        ACCENT_2='#5AB0EE',
+        BG='#0A1624',
+        PANEL='#0F2032',
+        PANEL_2='#16293D',
+        BORDER='#26394E',
+        TEXT='#E7EEF6',
+        TEXT_DIM='#94A7BC',
+        SELECT='#11574F',
+        ALT='#12253A',
+        HEAD='#1A3047',
+        VIEW_BG_BOTTOM='#03101F',
+        VIEW_BG_TOP='#0A2640',
+        VIEW_INK='#E3ECF5',
+        ON_ACCENT='#03162B',
+        HOVER='#57DECB',
     ),
 }
+# The bar at the top and the large picture of the start page are navy in both themes.
+NAVY, NAVY_2, NAVY_TEXT, NAVY_DIM = '#03162B', '#12304D', '#F2F7FC', '#B9C8D8'
+ORANGE, MINT = '#FF9F1C', '#7FF3DF'
 
-MODE = 'dark'
-ACCENT = ''
-ACCENT_2 = ''
-BG = ''
-PANEL = ''
-PANEL_2 = ''
-BORDER = ''
-TEXT = ''
-TEXT_DIM = ''
-SELECT = ''
-ALT = ''
-VIEW_BG_BOTTOM = ''
-VIEW_BG_TOP = ''
-ON_ACCENT = ''
+MODE = 'light'
+ACCENT = ACCENT_2 = BG = PANEL = PANEL_2 = BORDER = TEXT = TEXT_DIM = SELECT = ALT = HEAD = ''
+VIEW_BG_BOTTOM = VIEW_BG_TOP = VIEW_INK = ON_ACCENT = HOVER = ''
 
 
-def set_mode(mode: str = 'dark'):
+def set_mode(mode: str = 'light'):
     global MODE
-    MODE = mode if mode in THEMES else 'dark'
+    MODE = mode if mode in THEMES else 'light'
     globals().update(THEMES[MODE])
 
 
-set_mode('dark')
+set_mode('light')
 
 
 def _marks() -> dict:
@@ -87,64 +85,109 @@ def qss() -> str:
     return f"""
 * {{ font-family: 'Inter', 'Segoe UI', 'DejaVu Sans', sans-serif; font-size: 9.5pt; color: {TEXT}; }}
 QMainWindow, QWidget {{ background: {BG}; }}
-QToolTip {{ background: {PANEL_2}; color: {TEXT}; border: 1px solid {BORDER}; padding: 4px; }}
+QToolTip {{ background: {NAVY}; color: {NAVY_TEXT}; border: 1px solid {NAVY_2}; padding: 5px 7px; }}
+QLabel, QCheckBox, QRadioButton {{ background: transparent; }}
 
-/* Ribbon */
-#Ribbon {{ background: {PANEL}; border-bottom: 1px solid {BORDER}; }}
-#Ribbon QTabBar::tab {{ background: transparent; color: {TEXT_DIM}; padding: 7px 18px; border: none;
-                        font-weight: 600; letter-spacing: 0.5px; }}
-#Ribbon QTabBar::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
-#Ribbon QTabBar::tab:hover {{ color: {TEXT}; }}
-#Ribbon QTabWidget::pane {{ border: none; background: {PANEL}; }}
-#RibbonPage {{ background: {PANEL}; }}
-#RibbonGroup {{ background: transparent; border-right: 1px solid {BORDER}; }}
-#RibbonGroupTitle {{ color: {TEXT_DIM}; font-size: 8pt; }}
-#Ribbon QToolButton {{ background: transparent; border: 1px solid transparent; border-radius: 6px;
-                       padding: 3px 5px 4px 5px; color: {TEXT}; font-size: 9pt; }}
-#RibbonArea {{ background: {PANEL}; border: none; }}
-#RibbonArea QScrollBar:horizontal {{ height: 6px; }}
-#Ribbon QToolButton:hover {{ background: {PANEL_2}; border-color: {BORDER}; }}
-#Ribbon QToolButton:pressed, #Ribbon QToolButton:checked {{ background: {SELECT}; border-color: {ACCENT}; }}
-#AppBadge {{ color: {ACCENT}; font-size: 13pt; font-weight: 700; padding: 0 14px; }}
+/* Top bar */
+#TopBar {{ background: {NAVY}; }}
+#TopBar QWidget {{ background: transparent; }}
+#AppName {{ color: {NAVY_TEXT}; font-size: 13pt; font-weight: 700; }}
+#TopLine {{ background: {NAVY_2}; }}
+QPushButton#NavTab {{ background: transparent; border: none; border-radius: 0; color: #D3DFEB; font-size: 10pt;
+                      font-weight: 400; padding: 0 14px; }}
+QPushButton#NavTab:hover {{ background: {NAVY_2}; }}
+QPushButton#NavTab:checked {{ font-weight: 700; color: #FFFFFF; }}
+QPushButton#NavTab:focus {{ background: {NAVY_2}; }}
+QToolButton#TopIcon {{ background: transparent; border: none; border-radius: 6px; padding: 6px; }}
+QToolButton#TopIcon:hover, QToolButton#TopIcon:focus {{ background: {NAVY_2}; }}
+QToolButton#TopIcon::menu-indicator {{ image: none; }}
+
+/* Tools of the page */
+#ToolStrip {{ background: {PANEL}; border-bottom: 1px solid {BORDER}; }}
+#ToolLine {{ background: {BORDER}; }}
+QToolButton#Tool {{ background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 6px 10px;
+                    font-weight: 500; }}
+QToolButton#Tool:hover {{ background: {PANEL_2}; border-color: {BORDER}; }}
+QToolButton#Tool:pressed, QToolButton#Tool:checked, QToolButton#Tool[active="yes"] {{ background: {SELECT}; border-color: {SELECT}; }}
+QToolButton#Tool:focus {{ border-color: {ACCENT}; }}
+QToolButton#Tool:disabled {{ color: {TEXT_DIM}; }}
+QToolButton#Tool::menu-indicator {{ image: none; }}
+QToolButton#Tool[menu="yes"] {{ padding-right: 24px; }}
+QToolButton#Tool[menu="yes"]::menu-indicator {{ image: url({marks['down']}); width: 11px; height: 11px;
+    subcontrol-origin: padding; subcontrol-position: right center; right: 8px; }}
+QToolButton#Export {{ background: {ACCENT}; color: {ON_ACCENT}; border: none; border-radius: 6px; font-weight: 700;
+                      padding: 8px 16px; }}
+QToolButton#Export:hover, QToolButton#Export:focus {{ background: {HOVER}; }}
+QToolButton#Export::menu-indicator {{ image: none; }}
+
+/* Side panels */
+#SidePanel {{ background: {PANEL}; }}
+#SidePanel > QWidget, #SideInner {{ background: {PANEL}; }}
+#PanelTitle {{ font-size: 12pt; font-weight: 700; color: {TEXT}; }}
+#Overline {{ color: {TEXT_DIM}; font-size: 8pt; font-weight: 700; letter-spacing: 1px; }}
+#Line {{ background: {BORDER}; }}
+QPushButton#SideItem {{ background: transparent; border: none; border-radius: 6px; text-align: left; padding: 8px 10px;
+                        font-weight: 500; }}
+QPushButton#SideItem:hover {{ background: {PANEL_2}; }}
+QPushButton#SideItem:checked {{ background: {SELECT}; font-weight: 600; }}
+QPushButton#SideItem:focus {{ border: 1px solid {ACCENT}; padding: 7px 9px; }}
+#Shortcut {{ color: {TEXT_DIM}; font-size: 8.5pt; }}
 
 /* Start page */
 #StartPage, #StartInner {{ background: {BG}; border: none; }}
-#StartName {{ font-size: 24pt; font-weight: 700; color: {TEXT}; }}
-#StartTitle {{ font-size: 12pt; font-weight: 600; color: {TEXT}; }}
-#StartCard {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 10px; text-align: left; }}
-#StartCard:hover, #StartCard:focus {{ border-color: {ACCENT}; background: {PANEL_2}; }}
-#StartRecent {{ background: transparent; border: none; text-align: left; padding: 5px 8px; color: {TEXT}; }}
-#StartRecent:hover {{ background: {PANEL_2}; border-radius: 6px; }}
+#HeroOver {{ color: {NAVY_TEXT}; font-size: 9pt; font-weight: 700; letter-spacing: 1.5px; }}
+#HeroName {{ color: {NAVY_TEXT}; font-size: 25pt; font-weight: 700; }}
+#HeroFacts {{ color: {NAVY_DIM}; font-size: 10.5pt; }}
+QPushButton#HeroButton {{ background: {MINT}; color: {NAVY}; border: none; border-radius: 7px; padding: 11px 20px;
+                          font-size: 10.5pt; font-weight: 700; }}
+QPushButton#HeroButton:hover, QPushButton#HeroButton:focus {{ background: #B5FAEE; }}
+#StartTitle {{ font-size: 14pt; font-weight: 700; color: {TEXT}; }}
+#TableHead {{ background: {HEAD}; border-radius: 4px; }}
+#TableHead QLabel {{ font-weight: 600; font-size: 9pt; }}
+#RecentRow {{ background: transparent; border-bottom: 1px solid {BORDER}; }}
+#RecentRow:hover, #RecentRow:focus {{ background: {PANEL}; }}
+#RecentName {{ font-weight: 600; font-size: 10pt; }}
+QToolButton#RowIcon {{ background: transparent; border: none; border-radius: 5px; padding: 5px; }}
+QToolButton#RowIcon:hover, QToolButton#RowIcon:focus {{ background: {HEAD}; }}
+QToolButton#RowIcon::menu-indicator {{ image: none; }}
 
-/* Docks */
-QDockWidget {{ titlebar-close-icon: none; }}
-QDockWidget::title {{ background: {PANEL}; padding: 6px 10px; border-bottom: 1px solid {BORDER};
-                      font-weight: 600; color: {TEXT_DIM}; text-transform: uppercase; }}
-QTreeWidget, QListWidget, QTableWidget, QTextEdit, QPlainTextEdit {{
-    background: {PANEL}; border: none; alternate-background-color: {ALT}; }}
-QTreeWidget::item, QListWidget::item {{ padding: 3px 2px; }}
+/* Pages of a tab */
+#PageTabs {{ background: {PANEL}; border-bottom: 1px solid {BORDER}; }}
+QPushButton#PageTab {{ background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+                       color: {TEXT_DIM}; padding: 7px 12px 5px 12px; font-weight: 500; }}
+QPushButton#PageTab:hover {{ color: {TEXT}; }}
+QPushButton#PageTab:checked {{ color: {TEXT}; border-bottom-color: {ACCENT}; font-weight: 600; }}
+#EmptyTitle {{ font-size: 14pt; font-weight: 700; }}
+#ZoomBar {{ background: {PANEL}; border-top: 1px solid {BORDER}; }}
+QToolButton#Zoom {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 5px; padding: 4px 7px; }}
+QToolButton#Zoom:hover, QToolButton#Zoom:checked {{ border-color: {ACCENT}; background: {PANEL_2}; }}
+
+/* Lists, trees and tables */
+QTreeWidget, QListWidget, QTableWidget, QTextEdit, QPlainTextEdit, QTextBrowser {{
+    background: {PANEL}; border: none; alternate-background-color: {ALT}; outline: 0; }}
+QTreeWidget::item, QListWidget::item {{ padding: 4px 2px; border: none; }}
+QTreeWidget::item:hover, QListWidget::item:hover {{ background: {PANEL_2}; }}
 QTreeWidget::item:selected, QListWidget::item:selected, QTableWidget::item:selected {{
     background: {SELECT}; color: {TEXT}; }}
-QHeaderView::section {{ background: {PANEL_2}; color: {TEXT_DIM}; border: none; padding: 4px; }}
-
-/* Document tabs */
-#Documents::pane {{ border: none; border-top: 1px solid {BORDER}; }}
-#Documents QTabBar::tab {{ background: {PANEL}; color: {TEXT_DIM}; padding: 7px 16px; border: 1px solid {BORDER};
-                           border-bottom: none; border-top-left-radius: 6px; border-top-right-radius: 6px;
-                           margin-right: 2px; }}
-#Documents QTabBar::tab:selected {{ background: {BG}; color: {TEXT}; border-top: 2px solid {ACCENT}; }}
+QHeaderView::section {{ background: {HEAD}; color: {TEXT}; border: none; padding: 5px; font-weight: 600; }}
+QTabWidget::pane {{ border: none; border-top: 1px solid {BORDER}; }}
+QTabBar::tab {{ background: transparent; color: {TEXT_DIM}; padding: 6px 12px; border: none; font-weight: 500; }}
+QTabBar::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; font-weight: 600; }}
 
 /* Inputs */
-QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{ background: {PANEL_2}; border: 1px solid {BORDER};
-    border-radius: 5px; padding: 4px 6px; selection-background-color: {ACCENT}; }}
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{ background: {PANEL}; border: 1px solid {BORDER};
+    border-radius: 5px; padding: 5px 8px; selection-background-color: {ACCENT}; selection-color: {ON_ACCENT}; }}
+QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {{ border-color: {TEXT_DIM}; }}
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border-color: {ACCENT}; }}
-QComboBox QAbstractItemView {{ background: {PANEL_2}; selection-background-color: {SELECT}; }}
-QPushButton {{ background: {PANEL_2}; border: 1px solid {BORDER}; border-radius: 6px; padding: 6px 14px; }}
-QPushButton:hover {{ border-color: {ACCENT}; }}
-QPushButton#Primary {{ background: {ACCENT}; color: {ON_ACCENT}; border: none; font-weight: 700; }}
-QPushButton#Primary:hover {{ background: {ACCENT_2}; }}
-QCheckBox::indicator, QTreeView::indicator, QGroupBox::indicator {{ width: 13px; height: 13px;
-    border: 1px solid {TEXT_DIM}; border-radius: 3px; background: {PANEL_2}; }}
+QComboBox QAbstractItemView {{ background: {PANEL}; border: 1px solid {BORDER}; selection-background-color: {SELECT};
+    selection-color: {TEXT}; }}
+QPushButton {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 6px; padding: 7px 14px; font-weight: 500; }}
+QPushButton:hover, QPushButton:focus {{ border-color: {ACCENT}; }}
+QPushButton:disabled {{ color: {TEXT_DIM}; background: {PANEL_2}; }}
+QPushButton#Primary {{ background: {ACCENT}; color: {ON_ACCENT}; border: none; font-weight: 700; padding: 9px 16px; }}
+QPushButton#Primary:hover, QPushButton#Primary:focus {{ background: {HOVER}; }}
+QCheckBox::indicator, QTreeView::indicator, QGroupBox::indicator {{ width: 14px; height: 14px;
+    border: 1px solid {TEXT_DIM}; border-radius: 3px; background: {PANEL}; }}
 QCheckBox::indicator:checked, QTreeView::indicator:checked, QGroupBox::indicator:checked {{ background: {ACCENT};
     border-color: {ACCENT}; image: url({marks['check']}); }}
 QCheckBox::indicator:disabled {{ border-color: {BORDER}; background: {BG}; }}
@@ -154,28 +197,41 @@ QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSp
     border: none; background: transparent; }}
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url({marks['up']}); width: 11px; height: 11px; }}
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QComboBox::down-arrow {{ image: url({marks['down']}); width: 11px; height: 11px; }}
-QComboBox::drop-down {{ width: 20px; border: none; }}
+QComboBox::drop-down {{ width: 22px; border: none; }}
 QSlider::groove:horizontal {{ height: 4px; background: {BORDER}; border-radius: 2px; }}
-QSlider::handle:horizontal {{ background: {ACCENT}; width: 14px; margin: -6px 0; border-radius: 7px; }}
+QSlider::handle:horizontal {{ background: {ACCENT}; width: 14px; margin: -5px 0; border-radius: 7px; }}
 QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QGroupBox {{ border: 1px solid {BORDER}; border-radius: 8px; margin-top: 14px; padding: 10px 8px 8px 8px;
              background: {PANEL}; }}
-QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {ACCENT}; font-weight: 600; }}
-QLabel, QCheckBox, QRadioButton {{ background: transparent; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {TEXT}; font-weight: 700; }}
 QLabel#Dim {{ color: {TEXT_DIM}; }}
 QLabel#H1 {{ font-size: 15pt; font-weight: 700; }}
-QProgressBar {{ background: {PANEL_2}; border: 1px solid {BORDER}; border-radius: 5px; text-align: center;
-                height: 14px; }}
-QProgressBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
-QStatusBar {{ background: {PANEL}; border-top: 1px solid {BORDER}; color: {TEXT_DIM}; }}
-QScrollBar:vertical {{ background: {PANEL}; width: 10px; }}
-QScrollBar::handle:vertical {{ background: {BORDER}; border-radius: 5px; min-height: 24px; }}
-QScrollBar:horizontal {{ background: {PANEL}; height: 10px; }}
-QScrollBar::handle:horizontal {{ background: {BORDER}; border-radius: 5px; min-width: 24px; }}
+QProgressBar {{ background: {HEAD}; border: none; border-radius: 3px; text-align: center; height: 6px; }}
+QProgressBar::chunk {{ background: {ACCENT}; border-radius: 3px; }}
+QStatusBar {{ background: {PANEL}; border-top: 1px solid {BORDER}; }}
+QStatusBar QLabel {{ font-size: 9pt; }}
+QStatusBar::item {{ border: none; }}
+QToolButton#StatusTool {{ background: transparent; border: none; border-radius: 4px; padding: 3px 8px; font-size: 9pt; }}
+QToolButton#StatusTool:hover, QToolButton#StatusTool:checked {{ background: {HEAD}; }}
+QScrollArea {{ border: none; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
+QScrollBar::handle:vertical {{ background: {BORDER}; border-radius: 4px; min-height: 28px; margin: 1px; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}
+QScrollBar::handle:horizontal {{ background: {BORDER}; border-radius: 4px; min-width: 28px; margin: 1px; }}
+QScrollBar::handle:hover {{ background: {TEXT_DIM}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
-QMenu {{ background: {PANEL_2}; border: 1px solid {BORDER}; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QMenu {{ background: {PANEL}; border: 1px solid {BORDER}; padding: 5px; }}
+QMenu::item {{ padding: 7px 26px 7px 10px; border-radius: 5px; background: transparent; }}
 QMenu::item:selected {{ background: {SELECT}; }}
+QMenu::item:disabled {{ color: {TEXT_DIM}; }}
+QMenu::separator {{ height: 1px; background: {BORDER}; margin: 5px 4px; }}
+QMenu::icon {{ padding-left: 8px; }}
 QSplitter::handle {{ background: {BORDER}; }}
+QSplitter::handle:hover {{ background: {ACCENT}; }}
+#Palette {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 10px; }}
+#Palette QLineEdit {{ border: none; font-size: 12pt; padding: 10px 6px; background: {PANEL}; }}
+#Palette QListWidget::item {{ padding: 8px 10px; border-radius: 6px; }}
 """
 
 
@@ -214,14 +270,15 @@ def apply(app=None, mode=None):
 def icon(name=None, color=None, active=None):
     """Material Design icon (via qtawesome), e.g. icon('mdi6.cube-outline')."""
     import qtawesome as qta
-    return qta.icon(name, color=color or TEXT, color_active=active or ACCENT)
+    return qta.icon(name, color=color or TEXT, color_active=active or color or TEXT, color_disabled=TEXT_DIM)
 
 
 def saved_mode() -> str:
+    """'look' is the choice made since version 7; the dark default of version 6 is not carried over."""
     from PySide6.QtCore import QSettings
-    return str(QSettings('LithoLog', 'Studio').value('theme', 'dark'))
+    return str(QSettings('LithoLog', 'Studio').value('look', 'light'))
 
 
-def save_mode(mode: str = 'dark'):
+def save_mode(mode: str = 'light'):
     from PySide6.QtCore import QSettings
-    QSettings('LithoLog', 'Studio').setValue('theme', mode)
+    QSettings('LithoLog', 'Studio').setValue('look', mode)

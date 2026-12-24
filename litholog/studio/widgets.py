@@ -1,16 +1,15 @@
-"""Reusable Studio widgets: ribbon, 2D figure document, background worker."""
+"""Reusable Studio widgets: 2D figure page, empty page, background worker."""
 from __future__ import annotations
 
 import traceback
 
-from PySide6.QtCore import QObject, QRunnable, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QRunnable, QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QScrollArea,
-    QSizePolicy,
-    QTabWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -19,176 +18,184 @@ from PySide6.QtWidgets import (
 from . import theme
 
 
-class Ribbon(QWidget):
-    """Office-style ribbon: tabs of titled groups of large icon buttons."""
+class EmptyPage(QWidget):
+    """What a page says before anything is drawn on it, with the button that draws it."""
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, icon="mdi6.file-outline", title="", text="", button="", call=None, parent=None):
         super().__init__(parent)
-        self.setObjectName("Ribbon")
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
+        self._icon = icon
+        v = QVBoxLayout(self)
+        v.setContentsMargins(24, 24, 24, 24)
+        v.setSpacing(8)
+        v.addStretch(2)
+        self.mark, a, b = QLabel(), QLabel(title), QLabel(text)
+        a.setObjectName("EmptyTitle")
+        b.setObjectName("Dim")
+        b.setWordWrap(True)
+        b.setFixedWidth(420)
+        b.setMinimumHeight(b.heightForWidth(420))
+        self.mark.setVisible(bool(title))
+        a.setVisible(bool(title))
+        for w in (self.mark, a, b):
+            w.setAlignment(Qt.AlignCenter)
+            v.addWidget(w, 0, Qt.AlignHCenter)
+        if button:
+            self.button = QPushButton(button)
+            self.button.setObjectName("Primary")
+            self.button.setCursor(Qt.PointingHandCursor)
+            self.button.clicked.connect(lambda _=False: call())
+            v.addSpacing(8)
+            v.addWidget(self.button, 0, Qt.AlignHCenter)
+        v.addStretch(3)
+        self.apply_theme()
 
-        from .logo import pixmap
-        badge = QWidget()
-        bl = QHBoxLayout(badge)
-        bl.setContentsMargins(12, 0, 10, 0)
-        bl.setSpacing(6)
-        mark = QLabel()
-        mark.setPixmap(pixmap(26))
-        name = QLabel("LithoLog Studio")
-        name.setObjectName("AppBadge")
-        bl.addWidget(mark)
-        bl.addWidget(name)
+    def apply_theme(self):
+        self.mark.setPixmap(theme.icon(self._icon, color=theme.ACCENT).pixmap(QSize(54, 54)))
 
-        self.tabs = QTabWidget()
-        self.tabs.setObjectName("Ribbon")
-        self.tabs.setCornerWidget(badge, Qt.TopLeftCorner)
-        lay.addWidget(self.tabs)
-        self.setFixedHeight(134)
-        self.buttons = {}
-        self._icons = {}
 
-    def refresh_icons(self):
-        """Re-colour the icons after a theme change."""
-        for key, b in self.buttons.items():
-            b.setIcon(theme.icon(self._icons[key]))
+class _Desk(QScrollArea):
+    """The desk under a drawing: drag to move it, Ctrl and the wheel to zoom."""
 
-    def page(self, title: str) -> QWidget:
-        w = QWidget()
-        w.setObjectName("RibbonPage")
-        h = QHBoxLayout(w)
-        h.setContentsMargins(6, 4, 6, 2)
-        h.setSpacing(0)
-        h.addStretch(1)
-        area = QScrollArea()          # a narrow window scrolls the ribbon instead of cutting its labels
-        area.setObjectName("RibbonArea")
-        area.setWidgetResizable(True)
-        area.setFrameShape(QFrame.NoFrame)
-        area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        area.setWidget(w)
-        self.tabs.addTab(area, title.upper())
-        return w
+    zoomed = Signal(float)
 
-    @staticmethod
-    def _two_lines(text: str) -> str:
-        """Break a long label at the space nearest its middle."""
-        if "\n" in text or len(text) < 10 or " " not in text:
-            return text
-        cut = min((i for i, ch in enumerate(text) if ch == " "), key=lambda i: abs(i - len(text) / 2))
-        return text[:cut] + "\n" + text[cut + 1:]
+    def __init__(self):
+        super().__init__()
+        self.setAlignment(Qt.AlignCenter)
+        self.setFrameShape(QFrame.NoFrame)
+        self._from = None
 
-    def group(self, page: QWidget, title: str, items: list, compact: bool = False) -> QFrame:
-        """items: [(key, icon_name, text, callback, checkable)]; ``compact`` shows icons with the text as a tip."""
-        g = QFrame()
-        g.setObjectName("RibbonGroup")
-        v = QVBoxLayout(g)
-        v.setContentsMargins(6, 2, 6, 2)
-        v.setSpacing(2)
+    def wheelEvent(self, e):
+        if e.modifiers() & Qt.ControlModifier:
+            self.zoomed.emit(1.15 if e.angleDelta().y() > 0 else 1 / 1.15)
+            e.accept()
+        else:
+            super().wheelEvent(e)
 
-        row = QHBoxLayout()
-        row.setSpacing(2)
-        for key, icon_name, text, cb, checkable in items:
-            b = QToolButton()
-            b.setIcon(theme.icon(icon_name))
-            b.setIconSize(b.iconSize() * 1.6)
-            b.setText(self._two_lines(text).replace("&", "&&"))
-            b.setToolTip(text.replace("-\n", "").replace("\n", " "))
-            b.setToolButtonStyle(Qt.ToolButtonIconOnly if compact else Qt.ToolButtonTextUnderIcon)
-            b.setCheckable(bool(checkable))
-            b.setMinimumWidth(30 if compact else 56)
-            b.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Expanding)
-            if cb and checkable:
-                b.clicked.connect(lambda on, f=cb: f(on))
-            elif cb:
-                b.clicked.connect(lambda _=False, f=cb: f())
-            row.addWidget(b)
-            self.buttons[key] = b
-            self._icons[key] = icon_name
-        v.addLayout(row)
-
-        t = QLabel(title)
-        t.setObjectName("RibbonGroupTitle")
-        t.setAlignment(Qt.AlignCenter)
-        v.addWidget(t)
-
-        lay = page.layout()
-        lay.insertWidget(lay.count() - 1, g)
-        return g
+    def eventFilter(self, obj, e):
+        bars = self.horizontalScrollBar(), self.verticalScrollBar()
+        if e.type() == QEvent.MouseButtonPress and e.button() == Qt.LeftButton:
+            self._from = e.globalPosition(), [b.value() for b in bars]
+            obj.setCursor(Qt.ClosedHandCursor)
+        elif e.type() == QEvent.MouseMove and self._from:
+            d = e.globalPosition() - self._from[0]
+            for b, at, by in zip(bars, self._from[1], (d.x(), d.y())):
+                b.setValue(int(at - by))
+        elif e.type() == QEvent.MouseButtonRelease:
+            self._from = None
+            obj.setCursor(Qt.OpenHandCursor)
+        elif e.type() == QEvent.Wheel:
+            self.wheelEvent(e)
+            return True
+        return super().eventFilter(obj, e)
 
 
 class FigureDoc(QWidget):
-    """A matplotlib figure shown as a true-proportion page on a dark desk (like a PDF viewer)."""
+    """A matplotlib figure shown as a page of true proportions, with the zoom under it."""
 
-    def __init__(self, placeholder: str = "", parent: QWidget | None = None):
+    def __init__(self, placeholder: str = "", parent: QWidget | None = None, empty: QWidget | None = None):
         super().__init__(parent)
-        from PySide6.QtWidgets import QScrollArea
         self.v = QVBoxLayout(self)
         self.v.setContentsMargins(0, 0, 0, 0)
         self.v.setSpacing(0)
         self.canvas = None
-        self.toolbar = None
         self.figure = None
         self.zoom = 1.0
+        self._fits = True              # follow the size of the window until the user zooms
 
-        self.scroll = QScrollArea()
-        self.scroll.setAlignment(Qt.AlignCenter)
-        self.scroll.setStyleSheet(f"QScrollArea {{ background: {theme.BG}; border: none; }}")
-        self.scroll.setWidgetResizable(False)
+        self.hint = empty or EmptyPage(text=placeholder)
+        self.scroll = _Desk()
+        self.scroll.zoomed.connect(self.set_zoom)
+        self.scroll.hide()
+        self.v.addWidget(self.hint, 1)
+        self.v.addWidget(self.scroll, 1)
 
-        self.hint = QLabel(placeholder)
-        self.hint.setObjectName("Dim")
-        self.scroll.setWidget(self.hint)
-        self.v.addWidget(self.scroll)
+        self.bar = QWidget()
+        self.bar.setObjectName("ZoomBar")
+        self.bar.setAttribute(Qt.WA_StyledBackground)
+        h = QHBoxLayout(self.bar)
+        h.setContentsMargins(10, 6, 10, 6)
+        h.setSpacing(6)
+        self._zoom = {}
+        h.addStretch(1)
+        for key, icon, tip, call in (("out", "mdi6.magnify-minus-outline", "Smaller", lambda: self.set_zoom(1 / 1.25)),
+                                     ("now", None, "Printed size (100 %)", lambda: self.set_zoom(1 / self.zoom)),
+                                     ("in", "mdi6.magnify-plus-outline", "Larger", lambda: self.set_zoom(1.25)),
+                                     ("fit", "mdi6.fit-to-page-outline", "Whole page", lambda: self.set_zoom(None)),
+                                     ("wide", "mdi6.arrow-expand-horizontal", "Width of the window", self.fit_width)):
+            b = self._zoom[key] = QToolButton()
+            b.setObjectName("Zoom")
+            b.setToolTip(tip)
+            b.setAccessibleName(tip)
+            b.setProperty("icon_name", icon)
+            if key == "now":
+                b.setMinimumWidth(62)
+            b.clicked.connect(lambda _=False, f=call: f())
+            h.addWidget(b)
+        h.addStretch(1)
+        self.v.addWidget(self.bar)
+        self.bar.hide()
+        self.apply_theme()
+
+    @property
+    def filled(self):
+        return self.figure is not None
 
     def set_figure(self, fig):
-        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 
-        if self.hint is not None:
-            self.hint.setParent(None)
-            self.hint = None
-            self.v.addWidget(self.scroll, 1)
-
-        if self.toolbar is not None:
-            self.toolbar.setParent(None)
+        self.hint.hide()
+        self.scroll.show()
+        self.bar.show()
         if self.figure is not None and self.figure is not fig:
             import matplotlib.pyplot as plt
 
             plt.close(self.figure)
-
         self.figure = fig
         self.canvas = FigureCanvasQTAgg(fig)
-        self.toolbar = NavigationToolbar2QT(self.canvas, self)
-        self.apply_theme()
+        self.canvas.setCursor(Qt.OpenHandCursor)
+        self.canvas.installEventFilter(self.scroll)
+        self.inches = tuple(fig.get_size_inches())
         self.scroll.setWidget(self.canvas)
-        self.v.addWidget(self.toolbar)
-        self.set_zoom(None)
+        self.set_zoom(None if self._fits else 1.0)
 
     def apply_theme(self):
-        self.scroll.setStyleSheet(f"QScrollArea {{ background: {theme.BG}; border: none; }}")
-        if self.toolbar is not None:
-            self.toolbar.setStyleSheet(
-                f"background: {theme.PANEL}; border-bottom: 1px solid {theme.BORDER};"
-            )
+        for b in self._zoom.values():
+            if b.property("icon_name"):
+                b.setIcon(theme.icon(b.property("icon_name")))
+        if hasattr(self.hint, "apply_theme"):
+            self.hint.apply_theme()
+
+    def fit_width(self):
+        if self.figure is not None:
+            self.set_zoom((max(self.scroll.viewport().width(), 400) - 28) / self.inches[0] / 100.0 / self.zoom)
 
     def set_zoom(self, factor: float | None = None):
+        """Multiply the zoom by ``factor``; None shows the whole page."""
         if self.figure is None:
             return
-        wi, hi = self.figure.get_size_inches()
-        vw = max(self.scroll.viewport().width(), 400) - 24
-        vh = max(self.scroll.viewport().height(), 300) - 24
+        wi, hi = self.inches
+        vw = max(self.scroll.viewport().width(), 400) - 28
+        vh = max(self.scroll.viewport().height(), 300) - 28
+        self._fits = factor is None
         if factor is None:
             self.zoom = min(vw / wi, vh / hi) / 100.0
         else:
             self.zoom = min(max(self.zoom * factor, 0.2), 6.0)
         dpi = 100.0 * self.zoom
-        self.figure.set_dpi(dpi)
+        self.figure._original_dpi = dpi            # matplotlib multiplies this by the scaling of the screen
+        self.figure._set_dpi(dpi * self.canvas.device_pixel_ratio, forward=False)
         self.canvas.setFixedSize(int(wi * dpi), int(hi * dpi))
         self.canvas.draw_idle()
+        self._zoom["now"].setText(f"{self.zoom * 100:.0f} %")
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.figure is not None and self._fits:
+            self.set_zoom(None)
 
     def showEvent(self, e):
         super().showEvent(e)
-        if self.figure is not None:
+        if self.figure is not None and self._fits:
             self.set_zoom(None)
 
 

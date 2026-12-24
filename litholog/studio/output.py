@@ -105,7 +105,7 @@ class OutputTools:
 
     def export_grid(self):
         if self._current_map is None:
-            QMessageBox.information(self, "Grid", "Draw a map first (Maps ▸ New map).")
+            QMessageBox.information(self, "Grid", "Draw a map first (Maps, New map).")
             return
         from ..grid import write_ascii_grid
 
@@ -116,7 +116,7 @@ class OutputTools:
 
     def _need_model(self) -> bool:
         if self.model is None:
-            QMessageBox.information(self, "LithoLog Studio", "Build a 3D model first (3D Model ▸ Build model).")
+            QMessageBox.information(self, "LithoLog Studio", "Build a 3D model first (3D Model, Build model).")
             return False
         return True
 

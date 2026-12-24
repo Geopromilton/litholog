@@ -36,7 +36,7 @@ class ChemDoc(QWidget):
     DIAGRAMS = (*cp.DIAGRAMS, cp.MAP, TABLE, LIMITS)
     open_requested = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, empty=None, parent=None):
         super().__init__(parent)
         self.df = None
         self.results = None
@@ -76,7 +76,7 @@ class ChemDoc(QWidget):
             top.addWidget(b)
         v.addLayout(top)
 
-        self.fig = FigureDoc("Open water-quality data (Excel or CSV, ions in mg/L) to draw the figures.")
+        self.fig = FigureDoc(empty=empty)
         self.table = QTableWidget()
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.hide()
@@ -91,6 +91,10 @@ class ChemDoc(QWidget):
         self.btn_save.clicked.connect(self.save_figure)
         self.btn_table.clicked.connect(self.save_results)
         self._controls()
+
+    @property
+    def filled(self):
+        return self.df is not None
 
     @property
     def figure(self):
