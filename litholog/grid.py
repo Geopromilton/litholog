@@ -205,22 +205,48 @@ def interpolate(px, py, pv, gx, gy, method="idw", power: float = 2.0):
     elif name == "linear":
         from scipy.interpolate import griddata
 
-        out = griddata((px, py), pv, (tx, ty), method="linear")
-        near = griddata((px, py), pv, (tx, ty), method="nearest")
-        out = np.where(np.isnan(out), near, out)
+        out = _to_the_edge(px, py, lambda x, y: griddata((px, py), pv, (x, y), method="linear"), pv, tx, ty)
     elif name == "smooth":
         from scipy.interpolate import CloughTocher2DInterpolator, griddata
 
         try:
-            out = CloughTocher2DInterpolator(np.column_stack([px, py]), pv)(tx, ty)
+            smooth = CloughTocher2DInterpolator(np.column_stack([px, py]), pv)
         except Exception:  # noqa: BLE001 - too few / collinear points: fall back to linear
-            out = griddata((px, py), pv, (tx, ty), method="linear")
-        near = griddata((px, py), pv, (tx, ty), method="nearest")
-        out = np.where(np.isnan(out), near, out)
+            def smooth(x, y):
+                return griddata((px, py), pv, (x, y), method="linear")
+        out = _to_the_edge(px, py, smooth, pv, tx, ty)
     else:
         out = _ordinary_kriging(px, py, pv, tx, ty, spec.variogram, spec.nugget, spec.sill, spec.range,
                                 spec.neighbours, spec.radius)
     return out.reshape(X.shape)
+
+
+def _to_the_edge(px, py, inside, pv, tx, ty):
+    """A triangulated surface, carried on beyond the outermost boreholes with the value at the nearest
+    point of its edge. (Taking the nearest borehole instead would leave steps half-way between holes.)"""
+    from scipy.interpolate import griddata
+    from scipy.spatial import ConvexHull, QhullError
+
+    out = np.asarray(inside(tx, ty), float)
+    lost = np.isnan(out)
+    if lost.any():
+        pts = np.column_stack([px, py])
+        try:
+            a = pts[ConvexHull(pts).vertices]
+        except (QhullError, ValueError):       # all in one line
+            a = None
+        if a is not None:
+            d = np.roll(a, -1, axis=0) - a
+            q = np.column_stack([tx[lost], ty[lost]])
+            t = np.clip(((q[:, None] - a[None]) * d[None]).sum(2) / np.maximum((d ** 2).sum(1), 1e-12)[None], 0, 1)
+            foot = a[None] + t[..., None] * d[None]
+            near = foot[np.arange(len(q)), ((q[:, None] - foot) ** 2).sum(2).argmin(1)]
+            near += (a.mean(axis=0) - near) * 1e-7          # just inside the edge
+            out[lost] = inside(near[:, 0], near[:, 1])
+            lost = np.isnan(out)
+    if lost.any():
+        out[lost] = griddata((px, py), pv, (tx[lost], ty[lost]), method="nearest")
+    return out
 
 
 def _idw(px, py, pv, tx, ty, power, neighbours=None, radius=None):

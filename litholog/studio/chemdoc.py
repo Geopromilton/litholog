@@ -130,6 +130,7 @@ class ChemDoc(QWidget):
 
     def clear(self):
         self.df = self.results = None
+        self.fig.clear()
         self._controls()
 
     def _controls(self):

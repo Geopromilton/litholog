@@ -94,3 +94,19 @@ def test_spt_overburden_normalisation():
 
 def test_spt_depth_changes_result():
     assert float(correct_spt_n(24, rod_length_m=5.0)) != float(correct_spt_n(24, rod_length_m=15.0))
+
+
+@pytest.mark.parametrize("method", ["linear", "smooth"])
+def test_surface_has_no_steps_beyond_the_boreholes(method):
+    """A plane sampled on a square of holes continues without jumps outside it, and stays exact inside."""
+    from litholog.grid import interpolate
+
+    x, y = (a.ravel() for a in np.meshgrid(np.arange(4) * 100.0, np.arange(4) * 100.0))
+    v = 0.2 * x + 0.1 * y
+    g = np.arange(-60, 361, 5.0)
+    z = interpolate(x, y, v, g, g, method)
+    assert np.abs(np.diff(z, axis=0)).max() < 1.01 and np.abs(np.diff(z, axis=1)).max() < 1.51
+    X, Y = np.meshgrid(g, g)
+    ok = (X >= 0) & (X <= 300) & (Y >= 0) & (Y <= 300)
+    assert np.allclose(z[ok], (0.2 * X + 0.1 * Y)[ok], atol=0.01)
+    assert v.min() - 0.01 <= z.min() and z.max() <= v.max() + 0.01

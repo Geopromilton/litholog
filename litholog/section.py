@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import matplotlib
@@ -113,15 +113,102 @@ def contact_edges(polys, tol=1e-6):
     return out
 
 
+def compass(dx: float, dy: float) -> str:
+    """Direction as one of eight letters, such as NE."""
+    return ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[int(round(math.degrees(math.atan2(dx, dy)) / 45)) % 8]
+
+
+def ends(line) -> tuple[str, str]:
+    """The letters at the two ends: A and A' of A-A'."""
+    a, dash, b = line.name.partition("-")
+    return a.strip() or "A", b.strip() if dash else "A'"
+
+
+def points_along(line, n: int = 300):
+    """Distance and coordinates of ``n`` points spread along the line."""
+    v = np.asarray(line.vertices, float)
+    cum = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(v, axis=0).T))])
+    s = np.unique(np.concatenate([np.linspace(0, cum[-1], n), cum]))
+    return s, np.interp(s, cum, v[:, 0]), np.interp(s, cum, v[:, 1])
+
+
+def _on_model(model, grid, x, y):
+    """Values of a map of the model at points; blank outside it."""
+    from scipy.ndimage import map_coordinates
+
+    g = np.asarray(grid, float)
+    at = [(y - model.y[0]) / model.cell, (x - model.x[0]) / model.cell]
+    ok = np.isfinite(g)
+    share = map_coordinates(ok.astype(float), at, order=1, cval=0.0)
+    v = map_coordinates(np.where(ok, g, 0.0), at, order=1, cval=0.0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(share > 0.5, v / share, np.nan)
+
+
+def _model_layers(ax, model, line, legend, flat, patterns, alpha):
+    """The layers of the 3D model where the line cuts it. Returns distance, ground, base and water table."""
+    s, x, y = points_along(line)
+    ground = _on_model(model, model.ground, x, y)
+    zero = ground if flat else np.zeros_like(s)
+    if getattr(model, "kind", "") == "horizon":
+        for h, top, bot in zip(model.horizons, model.h_top, model.h_bot):
+            t, b = _on_model(model, top, x, y) - zero, _on_model(model, bot, x, y) - zero
+            ok = np.isfinite(t) & np.isfinite(b)
+            for run in np.split(np.arange(len(s)), np.flatnonzero(np.diff(ok.astype(int))) + 1):
+                if len(run) < 2 or not ok[run[0]] or (t[run] - b[run]).max() < 1e-3:
+                    continue
+                verts = np.column_stack([np.r_[s[run], s[run][::-1]], np.r_[t[run], b[run][::-1]]])
+                _fill(ax, verts, legend.get(h["code"]), patterns, alpha)
+                thick = np.where(t[run] - b[run] > 1e-3, b[run], np.nan)
+                ax.plot(s[run], thick, color="#333333", lw=0.6, zorder=4)
+    else:
+        z = np.linspace(model.z[0] - model.dz / 2, model.z[-1] + model.dz / 2, 400)
+        if flat and np.isfinite(zero).any():
+            z = np.linspace(min(float(np.nanmin(model.z[0] - zero)), -model.dz), 0.0, 400)
+        i = np.clip(np.round((x - model.x[0]) / model.cell).astype(int), 0, len(model.x) - 1)
+        j = np.clip(np.round((y - model.y[0]) / model.cell).astype(int), 0, len(model.y) - 1)
+        Z = z[:, None] + zero[None, :]
+        k = np.round((Z - model.z[0]) / model.dz)
+        ok = np.isfinite(k) & (k >= 0) & (k < len(model.z))
+        unit = np.full(Z.shape, -1)
+        unit[ok] = model.lith[k[ok].astype(int), np.broadcast_to(j, Z.shape)[ok], np.broadcast_to(i, Z.shape)[ok]]
+        colours = matplotlib.colors.ListedColormap([legend.get(c).color for c in model.codes])
+        ax.pcolormesh(s, z, np.ma.masked_less(unit, 0), cmap=colours, vmin=-0.5, vmax=len(model.codes) - 0.5, shading="nearest",
+                      alpha=alpha, zorder=1, rasterized=True)
+    base = _on_model(model, model.base, x, y) - zero if model.base is not None else None
+    water = _on_model(model, model.water_table, x, y) - zero if model.water_table is not None else None
+    return s, ground - zero, base, water
+
+
+def _fill(ax, verts, lith, patterns, alpha):
+    if patterns:
+        draw_polygon(ax, verts, lith, edge=False, lw=0.4)
+        if alpha < 1:
+            ax.patches[-1].set_alpha(alpha)
+    else:
+        ax.add_patch(Polygon(verts, closed=True, facecolor=lith.color, edgecolor="none", zorder=1, alpha=alpha))
+
+
+LAYERS = {"layers": "Layers between holes", "patterns": "Rock patterns", "water": "Water level", "names": "Borehole names",
+          "wells": "Well construction", "grid": "Grid"}
+
+
 @paper(1.5)
 def section_figure(project: Project, line: SectionLine, legend: Legend | None = None,
                    ve: float | None = None, page: str = "A3", title: str = "",
-                   datum: str = "elevation", scale: float = 25.0):
+                   datum: str = "elevation", scale: float = 25.0, model=None, hide=(), opacity: float = 1.0,
+                   plan: bool = True, notes=()):
+    """Cross-section along ``line``.
+
+    ``model``: draw the layers of this 3D model where the line cuts it; without it neighbouring holes are joined.
+    ``hide``: any of ``LAYERS``. ``plan``: location plan and legend at the side, otherwise the legend below.
+    ``notes``: [(distance, elevation, text), ...] written on the section.
+    """
     legend = legend or project.legend
     W, H = PAGES.get(page.upper(), PAGES["A3"])
     fig = plt.figure(figsize=(W / 25.4, H / 25.4))
     m = 12.0
-    side_w = 78.0 if page.upper() == "A3" else 62.0
+    side_w = (78.0 if page.upper() == "A3" else 62.0) if plan else 0.0
     title_h = 14.0
 
     def axes_mm(x, y, w, h):
@@ -132,16 +219,32 @@ def section_figure(project: Project, line: SectionLine, legend: Legend | None = 
     tax = axes_mm(m, m, W - 2 * m, title_h)
     banner(tax, W - 2 * m, title_h, "Geological cross-section", line.name, title)
 
-    # Main section axes (mm box)
-    bx, by = m + 16, m + title_h + 10
-    bw, bh_ = W - 2 * m - side_w - 40, H - by - m - 22
-    ax = axes_mm(bx, by, bw, bh_)
-
     holes = [(st, project.borehole(st.id)) for st in line.stations]
     unit_sets = [units(b, datum) for _, b in holes]
+    used = list(dict.fromkeys(u.code for us in unit_sets for u in us))
+    has_water = [bh for _, bh in holes if len(bh.water_levels.dropna(subset=["depth"]))]
+    water = "water" not in hide and bool(has_water)
+    foot_h = 0.0
+    if not plan:
+        across = 4 if W > 300 else 3
+        foot_h = 8.0 + 7.4 * math.ceil((len(used) + 1 + water) / across)
+
+    # Main section axes (mm box)
+    bx, by = m + 18, m + title_h + 15
+    bw = W - 2 * m - side_w - (42 if plan else 36)
+    bh_ = H - by - m - 22 - foot_h
+    ax = axes_mm(bx, by, bw, bh_)
+
     zs = [z for us in unit_sets for u in us for z in (u.top, u.bot)]
     if not zs:
         raise ValueError("None of the section boreholes has lithology data")
+    if model is not None:
+        s_, x_, y_ = points_along(line)
+        g_, b_ = _on_model(model, model.ground, x_, y_), _on_model(model, model.base, x_, y_)
+        if not np.isfinite(g_).any():
+            raise ValueError("The line does not cross the 3D model")
+        off = g_ if datum != "elevation" else 0.0
+        zs += [float(np.nanmin(b_ - off)), float(np.nanmax(g_ - off))]
     zmin, zmax = min(zs), max(zs)
     s0, s1 = 0.0, max(line.length, line.stations[-1].s)
     pad_s = 0.03 * (s1 - s0 or 1)
@@ -162,45 +265,54 @@ def section_figure(project: Project, line: SectionLine, legend: Legend | None = 
     ax.set_ylim(*ylim)
     ax.set_autoscale_on(False)
 
-    # Correlated panels between neighbouring holes
-    for k in range(len(holes) - 1):
-        (sa, _), (sb, _) = holes[k], holes[k + 1]
-        polys = panel(unit_sets[k], unit_sets[k + 1], sa.s, sb.s, scale)
-        for code, verts in polys:
-            draw_polygon(ax, verts, legend.get(code), edge=False, lw=0.4)
-        for p, q in contact_edges(polys):
-            ax.plot([p[0], q[0]], [p[1], q[1]], color="#333333", lw=0.5, zorder=4)
-
-    # Ground surface through collars, blank sky above
-    tops = [(st.s, us[0].top) for (st, _), us in zip(holes, unit_sets) if us]
-    ts, tz = zip(*tops)
-    ax.plot(ts, tz, color="#5A3E1B", lw=1.4, zorder=6, solid_capstyle="round")
-    # Base of data
-    bots = [(st.s, us[-1].bot) for (st, _), us in zip(holes, unit_sets) if us]
-    bs, bz = zip(*bots)
-    ax.plot(bs, bz, color="#555555", lw=0.6, ls=(0, (4, 2)), zorder=6)
+    patterns, table = "patterns" not in hide, None
+    if model is not None:
+        ms, ground, base, table = _model_layers(ax, model, line, legend, datum != "elevation", patterns, opacity)
+        ax.plot(ms, ground, color="#5A3E1B", lw=1.6, zorder=6, solid_capstyle="round")
+        if base is not None:
+            ax.plot(ms, base, color="#555555", lw=0.6, ls=(0, (4, 2)), zorder=6)
+    else:
+        # Correlated panels between neighbouring holes
+        for k in range(len(holes) - 1 if "layers" not in hide else 0):
+            (sa, _), (sb, _) = holes[k], holes[k + 1]
+            polys = panel(unit_sets[k], unit_sets[k + 1], sa.s, sb.s, scale)
+            for code, verts in polys:
+                _fill(ax, verts, legend.get(code), patterns, opacity)
+            for p, q in contact_edges(polys):
+                ax.plot([p[0], q[0]], [p[1], q[1]], color="#333333", lw=0.5, zorder=4)
+        # Ground surface through collars, blank sky above
+        tops = [(st.s, us[0].top) for (st, _), us in zip(holes, unit_sets) if us]
+        ts, tz = zip(*tops)
+        ax.plot(ts, tz, color="#5A3E1B", lw=1.4, zorder=6, solid_capstyle="round")
+        # Base of data
+        bots = [(st.s, us[-1].bot) for (st, _), us in zip(holes, unit_sets) if us]
+        bs, bz = zip(*bots)
+        ax.plot(bs, bz, color="#555555", lw=0.6, ls=(0, (4, 2)), zorder=6)
 
     # Borehole columns
     ux = (xlim[1] - xlim[0]) / bw  # metres per mm horizontally
     half = 1.6 * ux
     for (st, bh), us in zip(holes, unit_sets):
         if us:  # white halo so the hole column stands out from the panels
-            ax.add_patch(Rectangle((st.s - 1.6 * half, us[-1].bot), 3.2 * half, us[0].top - us[-1].bot,
+            ax.add_patch(Rectangle((st.s - 1.35 * half, us[-1].bot), 2.7 * half, us[0].top - us[-1].bot,
                                    facecolor="white", edgecolor="none", zorder=5))
         for u in us:
-            draw_interval(ax, st.s - half, st.s + half, u.bot, u.top, legend.get(u.code), edge=False,
+            lt = legend.get(u.code)
+            draw_interval(ax, st.s - half, st.s + half, u.bot, u.top, lt if patterns else replace(lt, pattern="blank"), edge=False,
                           lw=0.3, z=5)
             ax.plot([st.s - half, st.s + half], [u.bot, u.bot], color=INK, lw=0.5, zorder=9)
         if us:
             ax.add_patch(Rectangle((st.s - half, us[-1].bot), 2 * half, us[0].top - us[-1].bot,
                                    facecolor="none", edgecolor=INK, lw=0.9, zorder=9))
             label = st.id if abs(st.offset) < 1e-6 else f"{st.id}\n({st.offset:+.0f} m)"
-            ax.plot([st.s, st.s], [us[0].top, us[0].top + pad_z * 0.6], color=INK, lw=0.6, zorder=7)
-            ax.text(st.s, us[0].top + pad_z * 0.7, label, ha="center", va="bottom", fontsize=6.5,
-                    fontweight="bold", color=INK, zorder=8, rotation=90 if len(holes) > 14 else 0)
+            if "names" not in hide:
+                ax.plot([st.s, st.s], [us[0].top, us[0].top + pad_z * 0.6], color=INK, lw=0.6, zorder=7)
+                ax.text(st.s, us[0].top + pad_z * 0.8, label, ha="center", va="bottom", fontsize=6.3, fontweight="bold", color=INK,
+                        zorder=10, rotation=90 if len(holes) > 14 else 0, linespacing=1.05,
+                        bbox=dict(facecolor="white", edgecolor=INK, lw=0.5, boxstyle="round,pad=0.28"))
 
         # Well construction overlay (casing pipe walls, screen slots)
-        if len(bh.construction) and us:
+        if len(bh.construction) and us and "wells" not in hide:
             base_elev = bh.elevation if (datum == "elevation" and bh.has_elevation) else 0
             for _, cr in bh.construction.iterrows():
                 cf, ct, celem = cr.get("from"), cr.get("to"), str(cr.get("element", "")).lower()
@@ -223,16 +335,18 @@ def section_figure(project: Project, line: SectionLine, legend: Legend | None = 
             tr = _projected_trace(line, st, bh, datum)
             ax.plot(tr[:, 0], tr[:, 1], color="#B03A2E", lw=1.0, ls=(0, (3, 1.5)), zorder=9.8)
         wl = bh.water_levels.dropna(subset=["depth"])
-        if len(wl) and us:
+        if len(wl) and us and water:
             z = (bh.elevation if (datum == "elevation" and bh.has_elevation) else 0) - bh.latest_water_level
             ax.plot([st.s - 2.5 * half, st.s + 2.5 * half], [z, z], color=WATER, lw=1.0, zorder=8)
     wl_pts = []
     for (st, bh), us in zip(holes, unit_sets):
         wl = bh.water_levels.dropna(subset=["depth"])
-        if len(wl) and us:
+        if len(wl) and us and water:
             base = bh.elevation if (datum == "elevation" and bh.has_elevation) else 0
             wl_pts.append((st.s, base - bh.latest_water_level))
-    if len(wl_pts) >= 2:
+    if water and table is not None and np.isfinite(table).any():
+        ax.plot(ms, table, color=WATER, lw=1.1, ls=(0, (6, 3)), zorder=7.5)
+    elif len(wl_pts) >= 2:
         ax.plot(*zip(*wl_pts), color=WATER, lw=0.9, ls=(0, (6, 3)), zorder=7.5)
 
     # Axes cosmetics
@@ -241,29 +355,39 @@ def section_figure(project: Project, line: SectionLine, legend: Legend | None = 
     ax.tick_params(labelsize=7, direction="out", length=3, right=True, labelright=True)
     ax.set_ylabel("Elevation (m amsl)" if datum == "elevation" else "Depth below ground (m)", fontsize=8)
     ax.set_xlabel("Distance along section (m)", fontsize=8)
-    ax.grid(True, color="#DDDDDD", lw=0.3, zorder=0)
+    if "grid" not in hide:
+        ax.grid(True, color="#D9DEE5", lw=0.35, zorder=0)
     ax.set_axisbelow(True)
-    ax.text(0, 1.01, line.name.split("-")[0].strip() or "A", transform=ax.transAxes, fontsize=12,
-            fontweight="bold", ha="left", va="bottom", color=ACCENT)
-    end = line.name.split("-")[-1].strip() if "-" in line.name else "A'"
-    ax.text(1, 1.01, end, transform=ax.transAxes, fontsize=12, fontweight="bold", ha="right",
-            va="bottom", color=ACCENT)
+    v = np.asarray(line.vertices, float)
+    d = v[-1] - v[0]
+    for x, name, way in ((s0, ends(line)[0], compass(*-d)), (s1, ends(line)[1], compass(*d))):
+        ax.annotate(name, (x, 1), xycoords=("data", "axes fraction"), xytext=(0, 15), textcoords="offset points", fontsize=10.5,
+                    fontweight="bold", ha="center", va="bottom", color=ACCENT)
+        ax.annotate(way, (x, 1), xycoords=("data", "axes fraction"), xytext=(0, 4), textcoords="offset points", fontsize=6.6,
+                    ha="center", va="bottom", color="#555555")
+    for x, z, text in notes:
+        ax.annotate(text, (x, z), xytext=(16, 20), textcoords="offset points", fontsize=6.6, color=INK, zorder=11,
+                    ha="left", va="bottom", bbox=dict(facecolor="#FFFBE8", edgecolor="#8A6D1B", lw=0.6, boxstyle="round,pad=0.3"),
+                    arrowprops=dict(arrowstyle="-|>", color="#8A6D1B", lw=0.8, shrinkB=0))
     ax.text(0.99, 0.015, f"Vertical exaggeration ×{ve:g}", transform=ax.transAxes, fontsize=7,
             ha="right", va="bottom", color="#555555", zorder=10,
             bbox=dict(facecolor="white", edgecolor="none", pad=1.5, alpha=0.9))
 
-    # Side panel: location map + legend
-    sx = W - m - side_w
-    map_h = side_w * 0.85
-    _location_map(project, line, axes_mm(sx + 4, by, side_w - 4, map_h))
-    used = list(dict.fromkeys(u.code for us in unit_sets for u in us))
-    _section_legend(fig, axes_mm, legend, used, sx + 4, by + map_h + 8, side_w - 4, wl=len(wl_pts) > 0)
+    if plan:                     # location map and legend at the side
+        sx = W - m - side_w
+        map_h = side_w * 0.85
+        _location_map(project, line, axes_mm(sx + 4, by, side_w - 4, map_h))
+        _section_legend(fig, axes_mm, legend, used, sx + 4, by + map_h + 8, side_w - 4, wl=water, patterns=patterns)
+    else:
+        _legend_below(axes_mm, legend, used, bx, by + bh_ + 18, bw, across, water, patterns)
 
     fax = axes_mm(m, H - m - 5, W - 2 * m, 5)
     fax.set_axis_off()
-    fax.text(0, 0.5, f"LithoLog {__version__} · correlation between boreholes is interpretive "
-                     "(units joined by sequence and elevation; unmatched units pinch out half-way)",
-             fontsize=6, color="#777777", va="center")
+    how = ("layers cut from the 3D model" if model is not None else "units joined by sequence and elevation; unmatched units pinch out "
+           "half-way")
+    fax.text(0, 0.5, f"LithoLog Studio {__version__}. The ground between boreholes is interpretation: {how}.", fontsize=5.2, color="#777777",
+             va="center")
+    fig.main_ax, fig.kind, fig.line = ax, "section", line        # for measuring and notes in the Studio
     return fig
 
 
@@ -320,7 +444,30 @@ def _location_map(project, line, ax):
                 fontweight="bold")
 
 
-def _section_legend(fig, axes_mm, legend, codes, x, y, w, wl=False):
+def _legend_below(axes_mm, legend, codes, x, y, w, across, wl, patterns):
+    """The legend in rows under the section."""
+    items = [("lith", c) for c in codes] + [("base", "Base of drilling")] + ([("water", "Water level")] if wl else [])
+    cw = w / across
+    h = 7.4 * math.ceil(len(items) / across)
+    ax = axes_mm(x, y, w, h)
+    ax.set_xlim(0, w), ax.set_ylim(h, 0), ax.set_axis_off()
+    for i, (kind, val) in enumerate(items):
+        row, col = divmod(i, across)
+        x0, y0 = col * cw, row * 7.4
+        if kind == "lith":
+            sub = axes_mm(x + x0, y + y0 + 0.6, 11, 5)
+            sub.set_xlim(0, 1), sub.set_ylim(5, 0), sub.set_axis_off()
+            lt = legend.get(val)
+            draw_interval(sub, 0, 1, 0, 5, lt if patterns else replace(lt, pattern="blank"), lw=0.35)
+            val = lt.name
+        elif kind == "water":
+            ax.plot([x0, x0 + 11], [y0 + 3.1] * 2, color=WATER, lw=1.1, ls=(0, (6, 3)))
+        else:
+            ax.plot([x0, x0 + 11], [y0 + 3.1] * 2, color="#555555", lw=0.7, ls=(0, (4, 2)))
+        ax.text(x0 + 13, y0 + 3.1, val, fontsize=6.4, va="center", color=INK)
+
+
+def _section_legend(fig, axes_mm, legend, codes, x, y, w, wl=False, patterns=True):
     rows = len(codes) + (1 if wl else 0) + 2
     h = 6 + rows * 6.2
     ax = axes_mm(x, y, w, h)
@@ -331,7 +478,7 @@ def _section_legend(fig, axes_mm, legend, codes, x, y, w, wl=False):
         sub = axes_mm(x, y + y0, 10, 4.6)
         sub.set_xlim(0, 1), sub.set_ylim(4.6, 0), sub.set_axis_off()
         lt = legend.get(code)
-        draw_interval(sub, 0, 1, 0, 4.6, lt, lw=0.35)
+        draw_interval(sub, 0, 1, 0, 4.6, lt if patterns else replace(lt, pattern="blank"), lw=0.35)
         ax.text(12, y0 + 2.3, lt.name, fontsize=6.3, va="center")
     y0 = 6 + len(codes) * 6.2
     ax.plot([0, 10], [y0 + 2.3] * 2, color="#5A3E1B", lw=1.4)

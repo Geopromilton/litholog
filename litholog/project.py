@@ -219,7 +219,7 @@ class Project:
 
         self.legend = load_legend(path, self.legend)
 
-    def export_pdf_logs(self, out_path):
+    def export_pdf_logs(self, out_path, style=None):
         """All the strip logs in one PDF, borehole after borehole."""
         import matplotlib.pyplot as plt
         from matplotlib.backends.backend_pdf import PdfPages
@@ -230,7 +230,7 @@ class Project:
         out.parent.mkdir(parents=True, exist_ok=True)
         with PdfPages(out) as pdf:
             for bh in (self.borehole(i) for i in self.ids):
-                for fig in striplog_pages(bh, self.legend):
+                for fig in striplog_pages(bh, self.legend, style):
                     pdf.savefig(fig)
                     plt.close(fig)
         return out

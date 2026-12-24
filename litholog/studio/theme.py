@@ -133,6 +133,12 @@ QPushButton#SideItem:checked {{ background: {SELECT}; font-weight: 600; }}
 QPushButton#SideItem:focus {{ border: 1px solid {ACCENT}; padding: 7px 9px; }}
 #Shortcut {{ color: {TEXT_DIM}; font-size: 8.5pt; }}
 
+QToolButton#SectionHead {{ background: {HEAD}; border: none; border-radius: 4px; font-weight: 600; padding: 5px 6px;
+                            text-align: left; }}
+QToolButton#SectionHead:hover, QToolButton#SectionHead:focus {{ background: {BORDER}; }}
+#ListHead {{ font-weight: 700; }}
+#Section, #SectionBody {{ background: transparent; }}
+
 /* Start page */
 #StartPage, #StartInner {{ background: {BG}; border: none; }}
 #HeroOver {{ color: {NAVY_TEXT}; font-size: 9pt; font-weight: 700; letter-spacing: 1.5px; }}
@@ -165,7 +171,8 @@ QToolButton#Zoom:hover, QToolButton#Zoom:checked {{ border-color: {ACCENT}; back
 /* Lists, trees and tables */
 QTreeWidget, QListWidget, QTableWidget, QTextEdit, QPlainTextEdit, QTextBrowser {{
     background: {PANEL}; border: none; alternate-background-color: {ALT}; outline: 0; }}
-QTreeWidget::item, QListWidget::item {{ padding: 4px 2px; border: none; }}
+QTreeWidget::item {{ padding: 4px 2px; border: none; }}
+QListWidget::item {{ padding: 4px 6px; border: none; border-radius: 5px; }}
 QTreeWidget::item:hover, QListWidget::item:hover {{ background: {PANEL_2}; }}
 QTreeWidget::item:selected, QListWidget::item:selected, QTableWidget::item:selected {{
     background: {SELECT}; color: {TEXT}; }}

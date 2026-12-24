@@ -445,8 +445,10 @@ class SidePanel(QStackedWidget):
         super().__init__(parent)
         self.setObjectName("SidePanel")
         self.pages, self.wide = {}, width
+        self.widths = {}                  # widget -> its width, changed when the user drags the edge
 
-    def add(self, widget, *pages):
+    def add(self, widget, *pages, width=None):
+        self.widths[widget] = width or self.wide
         widget.setObjectName(widget.objectName() or "SideInner")
         widget.setAttribute(Qt.WA_StyledBackground)
         self.addWidget(widget)

@@ -206,6 +206,7 @@ class MiningTools:
             QMessageBox.information(self, "Survey", str(e))
             return
         self.doc_well.set_figure(fig)
+        self.well_of = None
         self.docs.setCurrentWidget(self.doc_well)
         t = trajectory_table(self.project)
         far = t.groupby("borehole_id")["offset"].max()
@@ -228,8 +229,9 @@ class MiningTools:
         except ValueError as e:
             QMessageBox.information(self, "Well construction", str(e))
             return
+        self.well_of = bid
         self.docs.setCurrentWidget(self.doc_well)
-        self.log(f"Well construction of {bid}. Select another borehole in the Project panel to see its well.")
+        self.log(f"Well construction of {bid}. Choose another borehole in the list to see its well.")
 
     # -- geotechnics -----------------------------------------------------------------------------
 

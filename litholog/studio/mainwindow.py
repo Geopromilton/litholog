@@ -6,6 +6,7 @@ mining.py (grades, pit, earthworks, surveys, wells, geotechnics) and output.py (
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 import time
@@ -61,6 +62,8 @@ from .gradedoc import GradeDoc
 from .logo import app_icon
 from .mining import MiningTools
 from .output import OutputTools
+from .panels import BoreholeList, LogSettings, SectionList, SectionSettings
+from .sections import SectionTools
 from .shell import Commands, Documents, Menu, Palette, SidePanel, TopBar
 from .startpage import HomePanel, StartPage, recent, remember, thumbnail_path
 from .viewer3d import Viewer3D
@@ -96,7 +99,7 @@ def _sync_parent(item):
     item.setCheckState(0, states.pop() if len(states) == 1 else Qt.PartiallyChecked)
 
 
-class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
+class MainWindow(AnalysisTools, MiningTools, OutputTools, SectionTools, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"LithoLog Studio {__version__}")
@@ -113,6 +116,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         self._redo = {}                  # page -> function that draws its figure again
         self._reset()
 
+        self.well_of = self._log_of = None    # the borehole of the well and of the strip log on show
         self._listed = None              # the entry of this project in the list of recent projects
         self._build_commands()
         self._build_documents()
@@ -146,6 +150,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         self.hz_state = {}
         self._collars = None             # elevations as read, so that rectifying them can be undone
         self._current_map = None
+        self.sections, self._sec_now = [], -1
         self._redo.clear()
 
     def _build_commands(self):
@@ -183,10 +188,16 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         ]))
         r.strip("Sections", [
             ("section", "mdi6.plus", "New section", self.new_section),
+            ("drawline", "mdi6.vector-line", "Draw line", self.draw_line, True),
+            ("editsec", "mdi6.pencil-outline", "Edit boreholes", self.edit_section),
             ("fence", "mdi6.fence", "Fence diagram", self.show_fence),
+            ("measure", "mdi6.ruler", "Measure", self.measure, True),
+            ("note", "mdi6.comment-text-outline", "Annotate", self.add_note, True),
+            ("clearnotes", "mdi6.comment-remove-outline", "Clear notes", self.clear_notes),
         ], export=("Export PDF", ["pdf", "shot"]))
         r.strip("Maps", [
             ("map", "mdi6.plus", "New map", self.new_map),
+            ("map_measure", "mdi6.ruler", "Measure", self.measure, True),
         ], export=("Export map", [
             "pdf", "shot", None,
             ("asc", "mdi6.grid", "Grid (.asc)", self.export_grid),
@@ -338,7 +349,22 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         v.addWidget(self.tree, 1)
         self.left = SidePanel(250)
         self.left.add(self.home_panel, "Home")
-        self.left.add(panel, *PAGES[1:])
+        self.left.add(panel, *PAGES[3:])
+        self.holes = BoreholeList()
+        self.holes.chosen.connect(self._borehole_chosen)
+        self.holes.edit.connect(self.edit_data)
+        self.holes.reload.connect(self.reload_data)
+        self.left.add(self.holes, "Boreholes")
+        self.tree.currentItemChanged.connect(self._tree_current)
+        self.sec_list = SectionList()
+        self.sec_list.chosen.connect(self.show_section)
+        self.sec_list.new.connect(self.new_section)
+        self.sec_list.rename.connect(self.rename_section)
+        self.sec_list.remove.connect(self.remove_section)
+        self.sec_list.hole.connect(self.show_striplog)
+        self.sec_list.plan.picked.connect(self.show_section)
+        self.sec_list.plan.line_drawn.connect(self._line_drawn)
+        self.left.add(self.sec_list, "Sections", width=270)
         self._refresh_tree()
 
     def _build_properties(self):
@@ -528,6 +554,12 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         sc.setWidget(w)
         self.right = SidePanel(390)
         self.right.add(sc, "3D Model")
+        self.log_settings = LogSettings()
+        self.log_settings.changed.connect(self._log_changed)
+        self.right.add(self.log_settings, "Boreholes", width=290)
+        self.sec_settings = SectionSettings()
+        self.sec_settings.changed.connect(self._sections_changed)
+        self.right.add(self.sec_settings, "Sections", width=290)
 
     def _build_frame(self):
         """Top bar, tools of the page, and the panels on both sides of the drawing."""
@@ -563,7 +595,7 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             sp.setChildrenCollapsible(False)
         self.docs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         self.docs.setMinimumWidth(360)
-        self.split.setSizes([self.left.wide, 1000, self.right.wide])
+        self.split.splitterMoved.connect(self._panel_dragged)
         self.setCentralWidget(self.split)
 
     def _help_menu(self):
@@ -590,6 +622,16 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         m.addAction("Folder with logs and previews", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(crash_log_path().parent))))
         return m
 
+    def _panel_dragged(self, *_):
+        for p in (self.left, self.right):
+            if p.isVisible():
+                p.widths[p.currentWidget()] = p.width()
+
+    def _fit_panels(self):
+        """Give each panel the width of its present content."""
+        a, b = (p.widths.get(p.currentWidget(), p.wide) if p.isVisibleTo(self.split) else 0 for p in (self.left, self.right))
+        self.split.setSizes([a, max(360, self.split.width() - a - b), b])
+
     def _toggle_messages(self, on):
         self.msgs.setVisible(on)
         self.msg_btn.setChecked(on)
@@ -602,15 +644,23 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         self.docs.show_page(page)
         if page == "Boreholes" and self.project is not None and self.docs.currentWidget() is self.doc_log and not self.doc_log.filled:
             self.show_striplog()
+        elif page == "Sections" and self.project is not None and not self.doc_sec.filled and not self.doc_fence.filled:
+            if self.sections:
+                self.show_section(0)
+            else:
+                self.start_sections()
 
     def _page_changed(self, doc):
         page = self.docs.page
         self.top.show_page(page)
         self.left.show_page(page)
-        self.right.show_page(page)
+        self.right.show_page(None if doc in (self.doc_well, self.doc_fence) else page)
+        self._fit_panels()
         self.ribbon.show_page(page)
         if page == "Home" and self.project is None:
             self.ribbon.hide()
+        if any(self.ribbon.buttons[k].isChecked() for k in ("measure", "note", "map_measure")):
+            self._pointing("measure", False, None)
         self.ribbon.mark(self._tool_of.get(doc))
         if doc is self.start:
             self.start.refresh()
@@ -817,7 +867,8 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             p, got, problems = res
             self.viewer.clear()
             self.viewer.bounds, self.viewer.scene_state = None, {}
-            for d in (self.doc_chem, self.doc_mining):
+            for d in (self.doc_chem, self.doc_mining, self.doc_log, self.doc_well, self.doc_sec, self.doc_fence, self.doc_map,
+                      self.doc_fract, self.doc_valid):
                 d.clear()
             self._reset()
             self.project = p
@@ -913,7 +964,8 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             "bnd": self.p_bnd.isChecked(), "usedem": self.p_usedem.isChecked(), "rectify": self.p_rectify.isChecked(),
             "interp": {"power": i.power, "neighbours": i.neighbours, "radius": i.radius, "variogram": i.variogram,
                        "range": i.range, "sill": i.sill, "nugget": i.nugget},
-            "sy": self._sy(),
+            "sy": self._sy(), "log": self.log_settings.values(),
+            "section": self.sec_settings.values(), "sections": copy.deepcopy(self.sections),
         }
 
     def apply_settings(self, st: dict):
@@ -936,6 +988,9 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
             known = {k: v for k, v in st["interp"].items() if k in ("power", "neighbours", "radius", "variogram", "range",
                                                                     "sill", "nugget")}
             self.interp = Interp(method=self.p_grid.currentData(), **known)
+        self.log_settings.apply(st.get("log") or {})
+        self.sec_settings.apply(st.get("section") or {})
+        self.sections = [x for x in copy.deepcopy(st.get("sections") or []) if x.get("name") and (x.get("ids") or x.get("line"))]
         self._saved_sy = {str(k): float(v) for k, v in (st.get("sy") or {}).items()}
 
     def _state_key(self):
@@ -1164,6 +1219,10 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         t.blockSignals(True)
         t.clear()
         
+        self.holes.set_project(self.project)
+        self.sec_list.set_project(self.project)
+        self._fill_plan()
+        self._refresh_sections()
         for w, text in self._empties:
             w.button.setText(text if self.project is not None else "Import borehole data")
         self.panel_title.setText((self.project.name or "Project") if self.project else "No project open")
@@ -1333,11 +1392,43 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         return {c: st.get("opacity", 1.0) for c, st in self.layer_state.items()}
 
     def _selected_borehole(self) -> str | None:
-        it = self.tree.currentItem()
+        return self.holes.current() or (self.project.ids[0] if self.project is not None and self.project.ids else None)
+
+    def _tree_current(self, it, _old=None):
         tag = it.data(0, Qt.UserRole) if it else None
         if tag and tag[0] == "borehole":
-            return tag[1]
-        return self.project.ids[0] if self.project is not None and self.project.ids else None
+            self.holes.select(tag[1])
+
+    def _borehole_chosen(self, bid):
+        """A borehole was picked in the list: draw it the way the page shows now."""
+        if self.docs.currentWidget() is self.doc_well and self.well_of:
+            self.dialog_construction()
+        else:
+            self.show_striplog(bid)
+
+    def edit_data(self):
+        """Open the data file in the program that belongs to it, such as Excel."""
+        if self.need_project():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.data_path)))
+            self.log(f"Save {Path(self.data_path).name} there, then press Read the data file again.")
+
+    def reload_data(self):
+        """Read the data file again and keep every setting."""
+        if not self.need_project():
+            return
+        path, saved = self.project_path, self._saved_key
+        page, bid = self.docs.page, self._selected_borehole()
+        doc = {"settings": self.settings(), "layers": self.layer_edits, "layer_state": self.layer_state, "las": self.las_files,
+               "crs": self.project.crs}
+        files = {k: getattr(self, k + "_path") for k in ("boundary", "dem", "constraints", "wells")}
+
+        def after():
+            self.project_path, self._saved_key = path, saved
+            self.holes.select(bid)
+            self.show_page(page)
+            if page == "Boreholes":
+                self.show_striplog(self._selected_borehole())
+        self.load(self.data_path, legend=self.legend_path, name=self.project.name, files=files, doc=doc, after=after)
 
     # -- 3D model --------------------------------------------------------------------------------
 
@@ -1368,8 +1459,6 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         if len(b) < 2 or (b["x"].nunique() < 2 and b["y"].nunique() < 2):
             QMessageBox.information(self, "Build model", "The boreholes need different X and Y coordinates.")
             return
-        import copy
-
         method, datum = self.p_method.currentData(), self.p_datum.currentData()
         cell, dz = self.p_cell.value() or None, self.p_dz.value() or None
         bnd = self.boundary if self.p_clipb.isChecked() else None
@@ -1577,7 +1666,8 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
         self.ribbon.refresh_icons()
         self.p_influence.setIcon(theme.icon("mdi6.tune-variant"))
         self.p_cons.setIcon(theme.icon("mdi6.vector-polyline-edit"))
-        self.home_panel.apply_theme()
+        for part in (self.home_panel, self.holes, self.log_settings, self.sec_list, self.sec_settings):
+            part.apply_theme()
         self._modes[theme.MODE].setChecked(True)
         for k in range(self.docs.count()):
             w = self.docs.widget(k)
@@ -1623,37 +1713,33 @@ class MainWindow(AnalysisTools, MiningTools, OutputTools, QMainWindow):
 
     # -- 2D pages --------------------------------------------------------------------------------
 
-    def show_striplog(self, bid: str | None = None):
+    def show_striplog(self, bid: str | None = None, sheet: int = 1):
         if not self.need_project():
             return
-        from ..striplog import Style, striplog_pages
+        from itertools import islice
+
+        from ..striplog import striplog_pages
 
         bid = bid or self._selected_borehole()
         if not bid:
             return
-        self._show_doc(self.doc_log, lambda: next(iter(striplog_pages(self.project.borehole(bid), self.project.legend,
-                                                                      Style(project_name=self._title())))))
+        bh = self.project.borehole(bid)
+        self.holes.select(bid)
+        self.log_settings.show_borehole(bh)
+
+        def make(k=sheet):
+            return next(islice(striplog_pages(bh, self.project.legend, self.log_settings.style(self._title())), k - 1, None))
+        self._log_of = bid
+        self._show_doc(self.doc_log, make)
+        style = self.log_settings.style()
+        n = max(1, int(np.ceil(bh.depth / (style.body_h * style.scale / 1000) - 1e-9))) if style.scale else 1
+        self.doc_log.set_sheets(sheet, n, lambda k: self.show_striplog(bid, k))
         self.log(f"Strip log of {bid}.")
 
-    def new_section(self):
-        if not self.need_project():
-            return
-        dlg = dl.SectionDialog(self.project, self)
-        if dlg.exec() != QDialog.Accepted:
-            return
-        self.draw_section(**dlg.values())
-
-    def draw_section(self, ids, name="A-A'", ve=None, datum="elevation", page="A3"):
-        from ..section import section_figure, through_boreholes
-
-        try:
-            line = through_boreholes(self.project, ids, name=name)
-            self._show_doc(self.doc_sec, lambda: section_figure(self.project, line, legend=self.project.legend, ve=ve, page=page,
-                                                                title=self._title(), datum=datum))
-        except ValueError as e:
-            QMessageBox.information(self, "Section", str(e))
-            return
-        self.log(f"Section {name}: {len(ids)} boreholes, {line.length:,.0f} m.")
+    def _log_changed(self):
+        """Draw the log again with the settings of the panel."""
+        if self.doc_log.filled and self.project is not None:
+            self.show_striplog(self._log_of)
 
     def show_fence(self):
         if not self.need_project():

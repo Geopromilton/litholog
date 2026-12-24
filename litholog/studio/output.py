@@ -91,15 +91,22 @@ class OutputTools:
             return
         fn = self._ask("Save page", f"{self._stem()}.pdf", "PDF (*.pdf);;SVG (*.svg)")
         if fn:
+            if self.docs.currentWidget() is self.doc_log:           # with all its sheets
+                from ..striplog import save_striplog
+
+                out = save_striplog(self.project.borehole(self._log_of), self.project.legend, fn, self.log_settings.style(self._title()))
+                self._saved(", ".join(map(str, out)))
+                return
             fig.savefig(fn, facecolor="white")
             self._saved(fn)
 
     def export_all_logs(self):
         if not self.need_project():
             return
+        style = self.log_settings.style(self._title())
         fn = self._ask("Save all strip logs", f"{self._stem()}_logs.pdf", "PDF (*.pdf)")
         if fn:
-            self.run("Writing the strip logs", lambda: self.project.export_pdf_logs(fn), lambda out: self._saved(out))
+            self.run("Writing the strip logs", lambda: self.project.export_pdf_logs(fn, style), lambda out: self._saved(out))
 
     # -- maps and models -------------------------------------------------------------------------
 
@@ -221,6 +228,8 @@ class OutputTools:
 
         p = self.project
 
+        style = self.log_settings.style(self._title())
+
         def work():
             with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(fn, "w", zipfile.ZIP_DEFLATED) as z:
                 tmp = Path(tmp)
@@ -238,7 +247,7 @@ class OutputTools:
                         z.writestr(f"grade_tonnage_{e}.csv", self.grades.grade_tonnage(element=e).to_csv(index=False))
                 p.to_excel(tmp / "data.xlsx")
                 z.write(tmp / "data.xlsx", "data.xlsx")
-                p.export_pdf_logs(tmp / "logs.pdf")
+                p.export_pdf_logs(tmp / "logs.pdf", style)
                 z.write(tmp / "logs.pdf", "strip_logs.pdf")
                 if b["x"].notna().any():
                     export_boreholes_dxf(p, tmp / "b.dxf")

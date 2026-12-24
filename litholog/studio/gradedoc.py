@@ -80,6 +80,7 @@ class GradeDoc(QWidget):
 
     def clear(self):
         self.gm, self.extra = None, {}
+        self.fig.clear()
         self._fill()
 
     def set_model(self, gm, title=""):

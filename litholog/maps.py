@@ -168,6 +168,7 @@ def map_figure(grid: Grid, vals: pd.DataFrame, attr: str, legend=None, method: s
     fax.text(0, 0.5, f"LithoLog {__version__} · interpolated surface; reliability decreases away from "
                      f"boreholes · {limit}", fontsize=6,
              color="#777777", va="center")
+    fig.main_ax, fig.kind = ax, "map"             # for measuring in the Studio
     return fig
 
 

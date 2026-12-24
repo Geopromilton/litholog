@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import textwrap
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import matplotlib
@@ -31,6 +31,9 @@ INK = "#1E1E1E"
 GRID = "#D5D5D5"
 ACCENT = "#1F3A5F"
 WATER = "#1F77B4"
+PAPER = {"A4": (210.0, 297.0), "A4 landscape": (297.0, 210.0), "A3": (297.0, 420.0), "A3 landscape": (420.0, 297.0)}
+FOOT = 3.280839895
+TEST_COLORS = {"rec": ("#0F8B7C", "#CFEFEA"), "rqd": ("#D97A00", "#FCE6C6"), "spt": ("#8A4B2D", "#EBCDB9")}
 CURVE_COLORS = ["#B8433A", "#2E6F9E", "#3C8C4F"]
 
 
@@ -41,6 +44,7 @@ class Style:
     margin: float = 10.0
     header_h: float = 36.0
     title_h: float = 9.0
+    scale_h: float = 4.2        # numbers of the test and curve tracks, under their titles
     legend_h: float = 27.0
     footer_h: float = 6.0
     depth_w: float = 12.0
@@ -53,6 +57,24 @@ class Style:
     font: str = ""              # a font name; blank = Times New Roman
     desc_size: float = 7.8
     project_name: str = ""
+    hide: tuple = ()            # tracks left out: elev, desc, spt, rec, rqd, well or curve:<name>
+    unit: str = "m"             # "m" or "ft" for depths
+    patterns: bool = True       # rock patterns over the colours
+    grid: bool = True
+    water: bool = True          # water levels in the well track
+    legend: bool = True
+    scale: float | None = None  # 1:scale; None fits the hole on one page
+
+    def on_page(self, page: str) -> Style:
+        """The same style on another paper: A4, A4 landscape, A3 or A3 landscape."""
+        w, h = PAPER[page]
+        return replace(self, page_w=w, page_h=h)
+
+    @property
+    def body_h(self) -> float:
+        """Height of the log itself, mm."""
+        return (self.page_h - 2 * self.margin - self.footer_h - self.header_h - self.title_h - self.scale_h - 2
+                - (self.legend_h + 3 if self.legend else 0))
 
 
 def _nice_step(span: float, target: int = 12) -> float:
@@ -85,13 +107,39 @@ def striplog_pages(bh: Borehole, legend: Legend, style: Style | None = None,
     """Yield one matplotlib Figure per page for a borehole."""
     s = style or Style()
     total = bh.depth or 1.0
+    if s.scale and not metres_per_page:
+        metres_per_page = s.body_h * s.scale / 1000
     if metres_per_page and metres_per_page > 0:
         n = max(1, math.ceil(total / metres_per_page - 1e-9))
         span = metres_per_page
     else:
-        n, span = 1, _nice_top(total)
+        n, span = 1, _nice_top(total * _unit(s)) / _unit(s)
     for i in range(n):
         yield _draw_page(bh, legend, s, i * span, (i + 1) * span, i + 1, n)
+
+
+def _unit(s: Style) -> float:
+    return FOOT if s.unit == "ft" else 1.0
+
+
+def tracks(bh: Borehole) -> dict:
+    """The tracks this borehole has data for, by key, with their names."""
+    out = {}
+    if bh.has_elevation:
+        out["elev"] = "Elevation"
+    out["desc"] = "Description"
+    gt = bh.geotech
+    if len(gt):
+        for key, cols, name in (("spt", ("spt_n", "n60"), "SPT N60" if _has_n60(gt) else "SPT N"), ("rec", ("recovery",), "Core recovery"),
+                                ("rqd", ("rqd",), "RQD")):
+            if any(c in gt.columns and gt[c].notna().any() for c in cols):
+                out[key] = name
+    if len(bh.construction) or len(bh.water_levels.dropna(subset=["depth"])):
+        out["well"] = "Well construction"
+    if len(bh.downhole):
+        for p in dict.fromkeys(bh.downhole.dropna(subset=["depth", "value"])["parameter"].astype(str)):
+            out[f"curve:{p}"] = p
+    return out
 
 
 def _nice_top(depth: float) -> float:
@@ -137,79 +185,78 @@ def _page_figure(bh, legend, s: Style, top, bottom, page_no, n_pages):
     pg = _Page(s)
     fig = pg.fig
 
-    params = []
-    if len(bh.downhole):
-        dh = bh.downhole.dropna(subset=["depth", "value"])
-        params = list(dict.fromkeys(dh["parameter"].astype(str)))[: s.max_curves]
+    there = [k for k in tracks(bh) if k not in s.hide]
+    params = [k.split(":", 1)[1] for k in there if k.startswith("curve:")][: s.max_curves]
 
-    # Horizontal track layout
+    # Track widths: when many tracks share the page, the test and curve tracks give way to the description.
     usable = s.page_w - 2 * s.margin
-    widths = [("depth", s.depth_w)]
-    if bh.has_elevation:
-        widths.append(("elev", s.elev_w))
-    widths.append(("lith", s.lith_w))
-    show_well = len(bh.construction) > 0 or len(bh.water_levels.dropna(subset=["depth"])) > 0
-    well_w = s.well_w if show_well else 0.0
-
-    has_spt = len(bh.geotech) > 0 and ("spt_n" in bh.geotech.columns and bh.geotech["spt_n"].notna().any() or "n60" in bh.geotech.columns and bh.geotech["n60"].notna().any())
-    has_rqd = len(bh.geotech) > 0 and ("rqd" in bh.geotech.columns and bh.geotech["rqd"].notna().any() or "recovery" in bh.geotech.columns and bh.geotech["recovery"].notna().any())
-    gt_w = (s.geotech_w if has_spt else 0.0) + (s.geotech_w if has_rqd else 0.0)
-
-    fixed = sum(w for _, w in widths) + well_w + len(params) * s.curve_w + gt_w
-    widths.append(("desc", max(35.0, usable - fixed)))
-    if has_spt:
-        widths.append(("spt", s.geotech_w))
-    if has_rqd:
-        widths.append(("rqd", s.geotech_w))
-    if show_well:
-        widths.append(("well", well_w))
-    widths += [(f"curve:{p}", s.curve_w) for p in params]
+    size = {"depth": s.depth_w, "elev": s.elev_w, "lith": s.lith_w, "spt": s.geotech_w, "rec": s.geotech_w, "rqd": s.geotech_w,
+            "well": s.well_w}
+    keys = ["depth"] + [k for k in ("elev",) if k in there] + ["lith"]
+    tests = [k for k in ("spt", "rec", "rqd", "well") if k in there] + [f"curve:{p}" for p in params]
+    fixed = sum(size[k] for k in keys)
+    wide = {k: size.get(k, s.curve_w) for k in tests}
+    least = 42.0 if "desc" in there else 0.0
+    if tests and fixed + sum(wide.values()) + least > usable:
+        k0 = max(0.45, (usable - fixed - least) / sum(wide.values()))
+        wide = {k: w * k0 for k, w in wide.items()}
+    left = usable - fixed - sum(wide.values())
+    widths = [(k, size[k]) for k in keys]
+    if "desc" in there:
+        widths.append(("desc", left))
+        widths += list(wide.items())
+    elif tests:                                  # no description: the others share the page
+        grow = min(1.9, 1 + left / sum(wide.values()))
+        widths += [(k, w * grow) for k, w in wide.items()]
 
     y_title = s.margin + s.header_h + 2
-    y_body = y_title + s.title_h
-    body_h = s.page_h - s.margin - s.footer_h - s.legend_h - 3 - y_body
+    y_body = y_title + s.title_h + s.scale_h
+    body_h = s.body_h
     ylim = (bottom, top)
 
     _header(pg, bh, s, page_no, n_pages)
 
     x = s.margin
-    axes = {}
+    axes, scales = {}, {}
     for key, w in widths:
         axes[key] = pg.axes(x, y_body, w, body_h, ylim=ylim)
-        tax = pg.axes(x, y_title, w, s.title_h)
-        tax.add_patch(Rectangle((0, 0), 1, s.title_h, facecolor="#EEF2F7", edgecolor=INK, lw=0.6))
+        tax = pg.axes(x, y_title, w, s.title_h + s.scale_h)
+        tax.add_patch(Rectangle((0, 0), 1, s.title_h, facecolor="#E6EEF7", edgecolor="none"))
+        tax.add_patch(Rectangle((0, 0), 1, s.title_h + s.scale_h, facecolor="none", edgecolor=INK, lw=0.6, clip_on=False))
         _track_title(tax, key, bh, s)
+        scales[key] = tax
         x += w
 
-    step = _nice_step(bottom - top, 12)
-    ticks = np.arange(math.ceil(top / step) * step, bottom + 1e-9, step)
+    u = _unit(s)
+    step = _nice_step((bottom - top) * u, 12)
+    ticks = np.arange(math.ceil(top * u / step - 1e-9) * step, bottom * u + 1e-9, step) / u
     for key, ax in axes.items():
-        ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, facecolor="none", edgecolor=INK, lw=0.6, zorder=6))
-        if key not in ("depth", "elev", "lith", "desc"):
+        ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, facecolor="none", edgecolor=INK, lw=0.6, zorder=6, clip_on=False))
+        if s.grid and key not in ("depth", "elev", "lith", "desc"):
             for t in ticks:
-                ax.axhline(t, color=GRID, lw=0.3, zorder=0)
+                ax.axhline(t, color=GRID, lw=0.35, zorder=0)
 
-    _depth_track(axes["depth"], ticks, step, top, bottom, lambda d: d)
+    _depth_track(axes["depth"], ticks, step / u, top, bottom, lambda d: round(d * u, 2))
     if "elev" in axes:
-        _depth_track(axes["elev"], ticks, step, top, bottom, lambda d: bh.elevation - d)
-    _lith_track(axes["lith"], bh, legend, top, bottom)
-    desc_w = dict(widths)["desc"]
-    _desc_track(pg, axes["desc"], bh, legend, top, bottom, s, desc_w, y_body, body_h)
-    if "spt" in axes:
-        _spt_track(axes["spt"], bh, top, bottom)
-    if "rqd" in axes:
-        _rqd_track(axes["rqd"], bh, top, bottom)
+        _depth_track(axes["elev"], ticks, step / u, top, bottom, lambda d: round((bh.elevation - d) * u, 2))
+    _lith_track(axes["lith"], bh, legend, top, bottom, s.patterns)
+    if "desc" in axes:
+        _desc_track(pg, axes["desc"], bh, legend, top, bottom, s, dict(widths)["desc"], y_body, body_h)
+    for key, cols in (("spt", ("n60",) if _has_n60(bh.geotech) else ("spt_n",)), ("rec", ("recovery",)), ("rqd", ("rqd",))):
+        if key in axes:
+            _test_track(axes[key], scales[key], bh, cols[0], key, top, bottom, s)
     if "well" in axes:
-        _well_track(axes["well"], bh, top, bottom)
+        _well_track(axes["well"], bh, top, bottom, s.water, u)
     for i, p in enumerate(params):
-        _curve_track(axes[f"curve:{p}"], bh, p, CURVE_COLORS[i % len(CURVE_COLORS)])
+        _curve_track(axes[f"curve:{p}"], scales[f"curve:{p}"], bh, p, CURVE_COLORS[i % len(CURVE_COLORS)], s)
 
-    _legend(pg, bh, legend, s, y_body + body_h + 3)
+    if s.legend:
+        _legend(pg, bh, legend, s, y_body + body_h + 3)
     scale = (bottom - top) * 1000 / body_h
     foot = pg.axes(s.margin, s.page_h - s.margin - s.footer_h, usable, s.footer_h)
-    foot.text(0, s.footer_h * 0.6, f"LithoLog {__version__} · open-source borehole logging",
+    foot.text(0, s.footer_h * 0.6, f"LithoLog Studio {__version__}",
               fontsize=7, color="#777777", va="center")
-    foot.text(0.5, s.footer_h * 0.6, f"Vertical scale ≈ 1:{_round_scale(scale):,}",
+    foot.text(0.5, s.footer_h * 0.6, f"Vertical scale " + (f"1:{scale:,.0f}" if s.scale else f"≈ 1:{_round_scale(scale):,}"),
               fontsize=7, color="#777777", va="center", ha="center")
     foot.text(1, s.footer_h * 0.6, f"Page {page_no} of {n_pages}",
               fontsize=7, color="#777777", va="center", ha="right")
@@ -227,17 +274,18 @@ def _header(pg: _Page, bh: Borehole, s: Style, page_no, n_pages):
     head = pg.axes(s.margin, s.margin, w, 9)
     banner(head, w, 9, "Borehole log", bh.id, s.project_name, 15)
 
+    u = _unit(s)
     fields = []
     if pd.notna(bh.x) and pd.notna(bh.y):
         fields += [("X / Easting", _num(bh.x)), ("Y / Northing", _num(bh.y))]
     if bh.has_elevation:
-        fields.append(("Ground elevation", f"{bh.elevation:.2f} m amsl"))
-    fields.append(("Total depth", f"{bh.depth:g} m bgl"))
+        fields.append(("Ground elevation", f"{bh.elevation * u:.2f} {s.unit} amsl"))
+    fields.append(("Total depth", f"{round(bh.depth * u, 2):g} {s.unit} bgl"))
     wl = bh.water_levels.dropna(subset=["depth"])
     if len(wl):
         last = wl.sort_values("date", na_position="first", kind="stable").iloc[-1]
         date = f" ({last['date']:%d-%m-%Y})" if pd.notna(last["date"]) else ""
-        fields.append(("Water level", f"{last['depth']:g} m bgl{date}"))
+        fields.append(("Water level", f"{round(last['depth'] * u, 2):g} {s.unit} bgl{date}"))
     for k, v in bh.info.items():
         if isinstance(v, pd.Timestamp):
             v = f"{v:%d-%m-%Y}"
@@ -263,16 +311,18 @@ def _clip(text, n):
 
 def _track_title(ax, key, bh, s):
     h = s.title_h
-    titles = {"depth": "Depth\n(m bgl)", "elev": "Elev.\n(m amsl)", "lith": "Lithology",
+    titles = {"depth": f"Depth\n({s.unit} bgl)", "elev": f"Elev.\n({s.unit} amsl)", "lith": "Lithology",
               "desc": "Description", "well": "Well\nconstruction",
-              "spt": ("SPT N60" if _has_n60(bh.geotech) else "SPT N (field)") + "\n(blows/30 cm)", "rqd": "RQD / TCR\n(%)"}
+              "spt": ("SPT N60" if _has_n60(bh.geotech) else "SPT N, field") + "\n(blows/30 cm)", "rec": "Recovery\n(%)", "rqd": "RQD\n(%)"}
     if key.startswith("curve:"):
         p = key.split(":", 1)[1]
         unit = bh.downhole.loc[bh.downhole["parameter"].astype(str) == p, "unit"].dropna()
         label = p + (f"\n({unit.iloc[0]})" if len(unit) else "")
     else:
         label = titles.get(key, key)
-    ax.text(0.5, h / 2, label, ha="center", va="center", fontsize=8, fontweight="bold",
+    w = ax.get_position().width * s.page_w
+    size = min(8.0, max(5.2, (w - 1.0) / (max(map(len, label.split("\n"))) * PT_MM * 0.56)))
+    ax.text(0.5, h / 2, label, ha="center", va="center", fontsize=size, fontweight="bold",
             color=INK, linespacing=1.1)
 
 
@@ -280,56 +330,57 @@ def _has_n60(gt) -> bool:
     return "n60" in gt.columns and gt["n60"].notna().any()
 
 
-def _spt_track(ax, bh, top, bottom):
-    gt = bh.geotech
-    if not len(gt):
-        return
-    col = "n60" if _has_n60(gt) else "spt_n"
-    if col not in gt.columns:
-        return
-    sub = gt.dropna(subset=[col, "from"])
-    for _, r in sub.iterrows():
-        f = float(r["from"])
-        t = float(r["to"]) if pd.notna(r.get("to")) and r["to"] > f else f + 0.5
-        if t < top or f > bottom:
-            continue
-        val = min(float(r[col]), 60.0)
-        ax.barh((f + t) / 2, val, height=max(0.4, t - f), left=0, color="#E67E22", edgecolor="#B95C00", lw=0.6, alpha=0.85)
-        inside = val > 48
-        ax.text(val - 1.5 if inside else val + 1.5, (f + t) / 2, f"{int(r[col])}", va="center",
-                ha="right" if inside else "left", fontsize=7, color=INK)
-    ax.set_xlim(0, 60)
-    ax.set_xticks([0, 20, 40, 60])
-    ax.tick_params(labelsize=6.6, length=2)
+def _scale(tax, s: Style, at, color, lo, hi):
+    """Numbers of a track under its title; ``at``: the values to write."""
+    w = max(tax.get_position().width * s.page_w, 1.0)
+    size = 6.6 if w > 17 else 5.6
+    room = max(2, int(w / (size * PT_MM * 0.62 * max(len(f"{v:g}") for v in at) + 1.2)))
+    if len(at) > room:
+        at = [at[0], at[-1]]
+    for v in at:
+        x = (v - lo) / (hi - lo)
+        ha = "left" if x < 0.08 else "right" if x > 0.92 else "center"
+        tax.text(min(max(x, 0.03), 0.97), s.title_h + s.scale_h * 0.52, f"{v:g}", ha=ha, va="center", fontsize=size, color=color)
+        tax.plot([x, x], [s.title_h + s.scale_h * 0.84, s.title_h + s.scale_h], color=INK, lw=0.4, clip_on=False)
 
 
-def _rqd_track(ax, bh, top, bottom):
-    gt = bh.geotech
-    if not len(gt):
-        return
-    has_rqd = "rqd" in gt.columns and gt["rqd"].notna().any()
-    has_rec = "recovery" in gt.columns and gt["recovery"].notna().any()
-    sub = gt.dropna(subset=["from"])
-    for _, r in sub.iterrows():
-        f = float(r["from"])
-        t = float(r["to"]) if pd.notna(r.get("to")) and r["to"] > f else f + 1.0
-        if t < top or f > bottom:
+def _test_track(ax, tax, bh, col, key, top, bottom, s: Style):
+    """SPT, core recovery or RQD of each tested interval as a filled step."""
+    line, fill = TEST_COLORS[key]
+    d = bh.geotech.dropna(subset=[col, "from"]).sort_values("from")
+    hi = 100.0 if key != "spt" else 50.0 if float(d[col].max()) <= 50 else 100.0
+    grid = (0, 20, 40, 60, 80, 100) if hi == 100 else (0, 10, 20, 30, 40, 50)
+    ax.set_xlim(0, hi)
+    if s.grid:
+        for v in grid[1:-1]:
+            ax.axvline(v, color=GRID, lw=0.35, zorder=0)
+    _scale(tax, s, list(grid), INK, 0, hi)
+    last = None                                   # the end of the interval before, and its value
+    for f, t, v in zip(d["from"], d["to"], d[col]):
+        f = float(f)
+        t = float(t) if pd.notna(t) and t > f else f + (0.45 if key == "spt" else 1.0)
+        if t <= top or f >= bottom:
             continue
-        h = max(0.4, t - f)
-        mid = (f + t) / 2
-        if has_rec and pd.notna(r.get("recovery")):
-            rec_val = min(100.0, float(r["recovery"]))
-            ax.barh(mid, rec_val, height=h, left=0, color="#D5D5D5", edgecolor="#AAAAAA", lw=0.4, alpha=0.5)
-        if has_rqd and pd.notna(r.get("rqd")):
-            rqd_val = min(100.0, float(r["rqd"]))
-            col = "#5CB85C" if rqd_val >= 75 else ("#F0AD4E" if rqd_val >= 50 else "#D9534F")
-            ax.barh(mid, rqd_val, height=h * 0.75, left=0, color=col, edgecolor="#333333", lw=0.5, alpha=0.8)
-            inside = rqd_val > 72
-            ax.text(rqd_val - 2 if inside else rqd_val + 2, mid, f"{int(rqd_val)}%", va="center",
-                    ha="right" if inside else "left", fontsize=6.6, color=INK)
-    ax.set_xlim(0, 100)
-    ax.set_xticks([0, 50, 100])
-    ax.tick_params(labelsize=6.6, length=2)
+        over = float(v) > hi
+        x, a, b = min(float(v), hi), max(f, top), min(t, bottom)
+        if key == "spt":                          # a test stands alone, so it is a bar with its number
+            h = max(b - a, (bottom - top) * 0.008)
+            ax.add_patch(Rectangle((0, (a + b - h) / 2), x, h, facecolor=line, edgecolor="none", zorder=2))
+            right = x > 0.72 * hi
+            ax.text(x + (-0.03 if right else 0.03) * hi, (a + b) / 2, f"{v:g}" + ("+" if over else ""), va="center", ha="right" if right else "left",
+                    fontsize=6.4, color="white" if right else INK, zorder=3)
+            continue
+        ax.add_patch(Rectangle((0, a), x, b - a, facecolor=fill, edgecolor="none", zorder=1))
+        if last is not None and abs(last[0] - a) < 1e-6:
+            ax.plot([last[1], x], [a, a], color=line, lw=0.9, zorder=3, solid_capstyle="projecting")
+        else:
+            ax.plot([0, x], [a, a], color=line, lw=0.9, zorder=3)
+            if last is not None:
+                ax.plot([0, last[1]], [last[0]] * 2, color=line, lw=0.9, zorder=3)
+        ax.plot([x, x], [a, b], color=line, lw=0.9, zorder=3)
+        last = b, x
+    if last is not None:
+        ax.plot([0, last[1]], [last[0]] * 2, color=line, lw=0.9, zorder=3)
 
 
 def _depth_track(ax, ticks, step, top, bottom, label_fn):
@@ -343,13 +394,13 @@ def _depth_track(ax, ticks, step, top, bottom, label_fn):
         ax.text(0.57, t + gap, f"{label_fn(t):g}", ha="right", va=va, fontsize=7.4, color=INK)
 
 
-def _lith_track(ax, bh, legend, top, bottom):
+def _lith_track(ax, bh, legend, top, bottom, patterns=True):
     for _, r in bh.lithology.iterrows():
         f, t = r["from"], r["to"]
         if pd.isna(f) or pd.isna(t) or t <= f or t < top or f > bottom:
             continue
         lt = legend.get(r["code"])
-        draw_interval(ax, 0, 1, max(f, top), min(t, bottom), lt)
+        draw_interval(ax, 0, 1, max(f, top), min(t, bottom), lt if patterns else replace(lt, pattern="blank"))
         if r["code"] not in legend:
             ax.text(0.5, (max(f, top) + min(t, bottom)) / 2, "?", ha="center", va="center",
                     fontsize=8, color="#AA0000", zorder=5)
@@ -371,7 +422,7 @@ def _desc_track(pg, ax, bh, legend, top, bottom, s: Style, width_mm, y_body, bod
             continue
         lt = legend.get(r["code"])
         desc = r["description"] if isinstance(r["description"], str) and r["description"].strip() else lt.name
-        head = f"{f:g}-{t:g} m"
+        head = f"{round(f * _unit(s), 2):g}-{round(t * _unit(s), 2):g} {s.unit}"
         lines = textwrap.wrap(f"{head}  {desc}", chars)[:4]
         mid = to_mm((max(f, top) + min(t, bottom)) / 2)
         mm.plot([0, 1.2], [to_mm(max(f, top))] * 2, color=INK, lw=0.4)
@@ -412,7 +463,7 @@ def _text_width_mm(text, ax) -> float:
     return abs(bb.x1 - bb.x0)
 
 
-def _well_track(ax, bh, top, bottom):
+def _well_track(ax, bh, top, bottom, water=True, unit=1.0):
     ax.set_xlim(-1, 1)
     con = bh.construction.dropna(subset=["from", "to"])
     diam = [d for d in con["diameter"] if pd.notna(d)]
@@ -466,6 +517,8 @@ def _well_track(ax, bh, top, bottom):
                 ax.plot([side, side], [f, t], color=INK, lw=1.3, zorder=4)
     # Water levels (latest drawn boldest)
     wl = bh.water_levels.dropna(subset=["depth"])
+    if not water:
+        return
     for i, (_, r) in enumerate(wl.tail(3).iloc[::-1].iterrows()):
         d = r["depth"]
         if not top <= d <= bottom:
@@ -476,11 +529,11 @@ def _well_track(ax, bh, top, bottom):
         ax.add_patch(Polygon([[-0.12, d - tri_h], [0.12, d - tri_h], [0, d]], closed=True,
                              facecolor=WATER, edgecolor="none", alpha=alpha, zorder=6))
         if i == 0:
-            ax.text(0, d + tri_h * 0.4, f"{d:g}", fontsize=7, color=WATER, ha="center", va="top",
+            ax.text(0, d + tri_h * 0.4, f"{round(d * unit, 2):g}", fontsize=7, color=WATER, ha="center", va="top",
                     zorder=6, bbox=dict(facecolor="white", edgecolor="none", pad=0.4, alpha=0.85))
 
 
-def _curve_track(ax, bh, param, color):
+def _curve_track(ax, tax, bh, param, color, s: Style):
     d = bh.downhole
     d = d[(d["parameter"].astype(str) == param)].dropna(subset=["depth", "value"]).sort_values("depth")
     if d.empty:
@@ -488,30 +541,27 @@ def _curve_track(ax, bh, param, color):
     lo, hi = d["value"].min(), d["value"].max()
     pad = (hi - lo) * 0.08 or max(abs(hi) * 0.1, 1)
     ax.set_xlim(lo - pad, hi + pad)
-    for v in np.linspace(lo, hi, 3):
-        ax.axvline(v, color=GRID, lw=0.3, zorder=0)
+    if s.grid:
+        for v in np.linspace(lo, hi, 3):
+            ax.axvline(v, color=GRID, lw=0.35, zorder=0)
     style = dict(color=color, lw=0.9, zorder=3)
     if len(d) <= 40:
         style.update(marker="o", ms=1.8)
     ax.plot(d["value"], d["depth"], **style)
-    ymin, ymax = ax.get_ylim()
-    ax.text(lo, ymax, f"{lo:g}", fontsize=6.6, color=color, ha="left", va="bottom",
-            transform=ax.transData, clip_on=False)
-    ax.text(hi, ymax, f"{hi:g}", fontsize=6.6, color=color, ha="right", va="bottom",
-            transform=ax.transData, clip_on=False)
+    _scale(tax, s, [float(f"{lo:.3g}"), float(f"{hi:.3g}")], color, lo - pad, hi + pad)
 
 
 def _legend(pg: _Page, bh, legend, s: Style, y):
     """Lithologies used in this log, then well symbols, three to a row."""
     w = s.page_w - 2 * s.margin
     ax = pg.axes(s.margin, y, w, s.legend_h, xlim=(0, w))
-    ax.add_patch(Rectangle((0, 0), w, s.legend_h, facecolor="white", edgecolor=INK, lw=0.6))
+    ax.add_patch(Rectangle((0, 0), w, s.legend_h, facecolor="white", edgecolor=INK, lw=0.6, clip_on=False))
     ax.text(2, 3, "Legend", fontsize=8.5, fontweight="bold", va="center", color=INK)
 
     items = [("lith", c) for c in dict.fromkeys(c for c in bh.lithology["code"] if c)]
-    if len(bh.water_levels.dropna(subset=["depth"])):
-        items.append(("water", "Water level (m bgl)"))
-    elems = set(bh.construction["element"])
+    if s.water and "well" not in s.hide and len(bh.water_levels.dropna(subset=["depth"])):
+        items.append(("water", f"Water level ({s.unit} bgl)"))
+    elems = set(bh.construction["element"]) if "well" not in s.hide else set()
     for e, label in (("casing", "Casing"), ("screen", "Screen / slotted pipe"),
                      ("gravel_pack", "Gravel pack"), ("seal", "Seal / grout")):
         if e in elems:
@@ -531,7 +581,7 @@ def _legend(pg: _Page, bh, legend, s: Style, y):
         if kind == "lith":
             lt = legend.get(val)
             sub = pg.axes(s.margin + x0, y + y0, sw, sh, xlim=(0, 1), ylim=(sh, 0))
-            draw_interval(sub, 0, 1, 0, sh, lt, lw=0.4)
+            draw_interval(sub, 0, 1, 0, sh, lt if s.patterns else replace(lt, pattern="blank"), lw=0.4)
             label = f"{lt.name} ({val})"
         elif kind == "water":
             ax.plot([x0, x0 + sw], [y0 + sh / 2] * 2, color=WATER, lw=0.9)

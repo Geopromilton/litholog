@@ -141,7 +141,7 @@ class TextDialog(QDialog):
 
 
 class SectionDialog(Form):
-    def __init__(self, project, parent=None):
+    def __init__(self, project, parent=None, ids=(), name="A-A'"):
         super().__init__("Cross-section", parent, 600)
         self.project = project
         head = QLabel("Boreholes in the section, in order along the line (double-click or use the buttons):")
@@ -169,18 +169,10 @@ class SectionDialog(Form):
         row.addLayout(mid)
         row.addWidget(self.sel)
         self.outer.insertLayout(1, row)
-        self.name = QLineEdit("A-A'")
-        self.ve = spin(0, 0, 1000, " x", 1)
-        self.ve.setSpecialValueText("Fit the page")
-        self.datum = QComboBox()
-        self.datum.addItem("Elevation", "elevation")
-        self.datum.addItem("Depth below ground", "depth")
-        self.page = QComboBox()
-        self.page.addItems(["A3", "A4"])
+        self.name = QLineEdit(name)
         self.f.addRow("Section name:", self.name)
-        self.f.addRow("Vertical exaggeration:", self.ve)
-        self.f.addRow("Hang the holes by:", self.datum)
-        self.f.addRow("Page:", self.page)
+        for bid in ids:
+            self._put(bid)
         self.finish()
 
     def _put(self, bid):
@@ -203,8 +195,7 @@ class SectionDialog(Form):
             raise ValueError("Add at least two boreholes.")
 
     def values(self) -> dict:
-        return {"ids": self.ids(), "name": self.name.text().strip() or "Section", "ve": self.ve.value() or None,
-                "datum": self.datum.currentData(), "page": self.page.currentText()}
+        return {"ids": self.ids(), "name": self.name.text().strip() or "Section"}
 
 
 class MapDialog(Form):
