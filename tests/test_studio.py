@@ -139,3 +139,76 @@ os._exit(0)
     env = dict(os.environ, LITHOLOG_HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path), PYTHONPATH=str(ROOT))
     r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=240)
     assert "start page ok" in r.stdout, r.stderr[-2000:]
+
+
+@pytest.mark.skipif(sys.platform == "linux" and not os.environ.get("DISPLAY"), reason="needs a display (use xvfb-run)")
+def test_model_and_map_pages(tmp_path):
+    """Clip plane, eyes, measuring, saved views, maps and the project file that keeps them."""
+    import subprocess
+
+    code = f"""
+import os, time
+import numpy as np
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+app = QApplication([])
+from litholog.studio import theme
+from litholog.studio.furniture import round_length, span
+from litholog.studio.mainwindow import MainWindow
+theme.apply(app, "light")
+w = MainWindow(); w.resize(1400, 850); w.show()
+def settle():
+    end = time.time() + 120
+    app.processEvents()
+    while (w._job is not None or w._later.isActive()) and time.time() < end:
+        app.processEvents(); time.sleep(0.02)
+    app.processEvents()
+w.open_demo(); settle()
+v = w.viewer
+assert ("terrain", "") in v.actors and ("water_table", "") in v.actors and w.model.on_dem
+# the clip plane from the panel and the tool; the cut face has the area of the model along it
+w.clip.axes.button(0).click(); w.clip.slider.setValue(500); settle()
+assert w.ribbon.buttons["clip"].isChecked() and v._clip is not None
+faces = [a.mapper.dataset for k, acts in v.actors.items() if k[0] == "cut" and k[1] != "frame" for a in acts]
+i = np.abs(w.model.x - v.clip_level()).argmin()
+thick = np.nan_to_num(np.where(w.model.inside, w.model.ground - w.model.base, np.nan))[:, i].sum() * w.model.cell
+assert abs(sum(f.area for f in faces) / v.ve / thick - 1) < 0.03, (sum(f.area for f in faces) / v.ve, thick)
+w.ribbon.buttons["clip"].click(); settle()
+assert v._clip is None and not w.clip.on.isChecked()
+# an eye in the tree
+def eye(it):
+    r = w.tree.visualItemRect(it)
+    QTest.mouseClick(w.tree.viewport(), Qt.LeftButton, Qt.NoModifier, QPoint(r.left() + 8, r.center().y())); settle()
+eye(w.tree.topLevelItem(0))
+assert ("terrain", "") not in v.actors and not w.ribbon.buttons["sh_terrain"].isChecked()
+# the cube and a measured line, in true metres whatever the exaggeration
+QTest.mouseClick(v.plotter.interactor, Qt.LeftButton, Qt.NoModifier, QPoint(v.plotter.interactor.width() - 50, 50)); settle()
+assert w.scene_panel.list.currentItem() is not None
+w.view("top"); settle()
+W, H = v.plotter.render_window.GetSize()
+q = v.furniture.point(W // 2, H // 2)
+g = w.model.ground[np.abs(w.model.y - q[1]).argmin(), np.abs(w.model.x - q[0]).argmin()]
+assert abs(q[2] - g) < 3, (q, g)
+assert span([0, 0, 0], [300, 400, -10]).startswith("500.1 m long, 500.0 m on the map, -10.0 m in elevation, towards 37")
+assert [round_length(x) for x in (0.9, 7, 260, 1000)] == [0.5, 5, 250, 1000]
+# maps: one of the ground by itself, then a second one changed from the panel
+w.show_page("Maps"); settle()
+assert [m["name"] for m in w.maps] == ["Ground elevation"] and w.doc_map.filled
+w.draw_map("water", "kriging")
+w.map_settings.method.setCurrentIndex(0); settle()
+assert w.maps[1]["method"] == "idw" and w.map_list.values.count() == 16
+w.views.append({{"name": "Mine", **v.camera()}})
+s = w.settings()
+w._ask = lambda *a, **k: {str(tmp_path / "p.litholog")!r}
+assert w.save_project()
+w.load_project_file({str(tmp_path / "p.litholog")!r}); settle()
+t = w.settings()
+assert not [k for k in s if s[k] != t[k]] and not w.is_modified()
+assert w.scene_panel.list.count() == 5
+print("pages ok", flush=True)
+os._exit(0)
+"""
+    env = dict(os.environ, LITHOLOG_HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path), PYTHONPATH=str(ROOT))
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=240)
+    assert "pages ok" in r.stdout, r.stderr[-2000:]

@@ -114,8 +114,8 @@ class Section(QWidget):
         a.setWordWrap(True)
         a.setBuddy(widget)
         widget.setAccessibleName(label)
-        h.addWidget(a, 5)
-        h.addWidget(widget, 6)
+        h.addWidget(a, 9)
+        h.addWidget(widget, 13)
         self.rows.addLayout(h)
         return widget
 

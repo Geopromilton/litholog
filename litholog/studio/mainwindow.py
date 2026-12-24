@@ -56,10 +56,12 @@ from ..paths import crash_log_path
 from . import dialogs as dl
 from . import theme
 from .analysis import AnalysisTools
+from .analysispage import AnalysisPanel
 from .chemdoc import ChemDoc
 from .dialogs import MAP_KINDS, swatch  # noqa: F401 - MAP_KINDS is part of this module's interface
 from .gradedoc import GradeDoc
 from .logo import app_icon
+from .mappage import MapList, MapSettings, MapTools
 from .mining import MiningTools
 from .modelpage import ModelTools
 from .modelpanels import ScenePanel, VolumesPage
@@ -95,7 +97,7 @@ def _log_crash(exc_type, exc_val, tb):
 sys.excepthook = _log_crash
 
 
-class MainWindow(AnalysisTools, MiningTools, ModelTools, OutputTools, SectionTools, QMainWindow):
+class MainWindow(AnalysisTools, MapTools, MiningTools, ModelTools, OutputTools, SectionTools, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"LithoLog Studio {__version__}")
@@ -148,6 +150,7 @@ class MainWindow(AnalysisTools, MiningTools, ModelTools, OutputTools, SectionToo
         self._current_map = None
         self.sections, self._sec_now = [], -1
         self.views, self._lines_on, self._ends = [], set(), []      # saved 3D views, sections shown in 3D, measured points
+        self.maps, self._map_now = [], -1
         self.picture = self.picture_path = self._water = None
         self._redo.clear()
 
@@ -352,7 +355,17 @@ class MainWindow(AnalysisTools, MiningTools, ModelTools, OutputTools, SectionToo
         self.viewer.furniture.clicked.connect(self._point_clicked)
         self.left = SidePanel(250)
         self.left.add(self.home_panel, "Home")
-        self.left.add(self.scene_panel, *PAGES[3:])
+        self.left.add(self.scene_panel, "3D Model", "View")
+        self.map_list = MapList()
+        self.map_list.chosen.connect(self.show_map)
+        self.map_list.new.connect(self.new_map)
+        self.map_list.rename.connect(self.rename_map)
+        self.map_list.remove.connect(self.remove_map)
+        self.map_list.hole.connect(self.show_striplog)
+        self.left.add(self.map_list, "Maps")
+        self.analyses = AnalysisPanel()
+        self.analyses.chosen.connect(self._analysis_chosen)
+        self.left.add(self.analyses, "Analysis")
         self.holes = BoreholeList()
         self.holes.chosen.connect(self._borehole_chosen)
         self.holes.edit.connect(self.edit_data)
@@ -372,13 +385,18 @@ class MainWindow(AnalysisTools, MiningTools, ModelTools, OutputTools, SectionToo
 
     def _build_properties(self):
         self.right = SidePanel(318)
-        self.right.add(self._build_model_settings(), "3D Model")
+        self.right.add(self._build_model_settings(), "3D Model", "View")
+        self.map_settings = MapSettings()
+        self.map_settings.changed.connect(self._map_changed)
+        self.right.add(self.map_settings, "Maps", width=318)
+        self.right.add(self.doc_chem.panel, "Analysis", width=270)
+        self.right.add(self.doc_mining.panel, "Mining", width=270)
         self.log_settings = LogSettings()
         self.log_settings.changed.connect(self._log_changed)
-        self.right.add(self.log_settings, "Boreholes", width=290)
+        self.right.add(self.log_settings, "Boreholes", width=300)
         self.sec_settings = SectionSettings()
         self.sec_settings.changed.connect(self._sections_changed)
-        self.right.add(self.sec_settings, "Sections", width=290)
+        self.right.add(self.sec_settings, "Sections", width=310)
 
     def _build_frame(self):
         """Top bar, tools of the page, and the panels on both sides of the drawing."""
@@ -468,12 +486,25 @@ class MainWindow(AnalysisTools, MiningTools, ModelTools, OutputTools, SectionToo
                 self.show_section(0)
             else:
                 self.start_sections()
+        elif page == "Maps" and self.project is not None and not self.doc_map.filled:
+            self.show_map(0) if self.maps else self.start_maps()
+
+    def _analysis_chosen(self, key):
+        """Show the result when there is one, otherwise start the analysis."""
+        doc = {"chem": self.doc_chem, "fract": self.doc_fract, "crossval": self.doc_valid}.get(key)
+        if doc is not None and doc.filled:
+            self.docs.setCurrentWidget(doc)
+        else:
+            self.ribbon.buttons[key].click()
+        self.analyses.mark(self._tool_of.get(self.docs.currentWidget()))
 
     def _page_changed(self, doc):
         page = self.docs.page
         self.top.show_page(page)
         self.left.show_page(page)
-        self.right.show_page(None if doc in (self.doc_well, self.doc_fence, self.doc_mining, self.doc_volumes) else page)
+        self.right.show_page({self.doc_mining: "Mining" if self.doc_mining.combo.count() else None, self.doc_chem: "Analysis"}.get(
+            doc, None if doc in (self.doc_well, self.doc_fence, self.doc_volumes, self.doc_fract, self.doc_valid) else page))
+        self.analyses.mark(self._tool_of.get(doc))
         self._fit_panels()
         self.ribbon.show_page(page)
         if page == "Home" and self.project is None:
@@ -793,7 +824,8 @@ class MainWindow(AnalysisTools, MiningTools, ModelTools, OutputTools, SectionToo
             "interp": {"power": i.power, "neighbours": i.neighbours, "radius": i.radius, "variogram": i.variogram,
                        "range": i.range, "sill": i.sill, "nugget": i.nugget},
             "sy": self._sy(), "log": self.log_settings.values(),
-            "section": self.sec_settings.values(), "sections": copy.deepcopy(self.sections),
+            "section": self.sec_settings.values(), "sections": copy.deepcopy(self.sections), "map": self.map_settings.values(),
+            "maps": [dict(m) for m in self.maps if "made" not in m],
             "views": copy.deepcopy(self.views), "clip3d": self.clip.state(), "lines3d": sorted(self._lines_on),
             "rock": self.model_settings.rock.currentData(), "ground": self.model_settings.ground.currentData(),
             "parallel": self.model_settings.view.currentData(), "axes": self.model_settings.axes.isChecked(),
@@ -823,6 +855,8 @@ class MainWindow(AnalysisTools, MiningTools, ModelTools, OutputTools, SectionToo
         self.log_settings.apply(st.get("log") or {})
         self.sec_settings.apply(st.get("section") or {})
         self.sections = [x for x in copy.deepcopy(st.get("sections") or []) if x.get("name") and (x.get("ids") or x.get("line"))]
+        self.map_settings.apply(st.get("map") or {})
+        self.maps = [dict(m) for m in st.get("maps") or [] if m.get("name") and m.get("attr") and m.get("method")]
         self.views = [v for v in copy.deepcopy(st.get("views") or []) if {"name", "position", "focal", "up"} <= set(v)]
         self.scene_panel.show_views([v["name"] for v in self.views])
         names = {x["name"] for x in self.sections}
@@ -1291,7 +1325,8 @@ class MainWindow(AnalysisTools, MiningTools, ModelTools, OutputTools, SectionToo
         theme.apply(QApplication.instance(), mode)
         theme.save_mode(mode)
         self.ribbon.refresh_icons()
-        for part in (self.home_panel, self.holes, self.log_settings, self.sec_list, self.sec_settings, self.scene_panel, self.model_settings):
+        for part in (self.home_panel, self.holes, self.log_settings, self.sec_list, self.sec_settings, self.scene_panel, self.model_settings, self.map_list,
+                     self.map_settings, self.analyses):
             part.apply_theme()
         self._modes[theme.MODE].setChecked(True)
         for k in range(self.docs.count()):
@@ -1342,28 +1377,6 @@ class MainWindow(AnalysisTools, MiningTools, ModelTools, OutputTools, SectionToo
             QMessageBox.information(self, "Fence diagram", str(e))
             return
         self.log(f"Fence diagram: {len(edges)} panels.")
-
-    def new_map(self):
-        if not self.need_project():
-            return
-        dlg = dl.MapDialog(self.project, self.boundary is not None, self)
-        if dlg.exec() != QDialog.Accepted:
-            return
-        self.draw_map(*dlg.values())
-
-    def draw_map(self, attr, method="idw", cell=None, clip=False):
-        from ..grid import grid_attribute
-        from ..maps import map_figure
-
-        try:
-            g, vals = grid_attribute(self.project, attr, method=method, cell=cell, boundary=self.boundary if clip else None)
-            self._show_doc(self.doc_map, lambda: map_figure(g, vals, attr, legend=self.project.legend, method=method,
-                                                            title=self._title(), all_xy=self.project.boreholes))
-        except ValueError as e:
-            QMessageBox.information(self, "Map", str(e))
-            return
-        self._current_map = g
-        self.log(f"Map: {attr}, {method}, cells of {g.cell:g} m.")
 
 
 def _sheet_folder(path: Path) -> bool:

@@ -7,11 +7,8 @@ from pathlib import Path
 import pandas as pd
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QFileDialog,
-    QHBoxLayout,
-    QLabel,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -22,6 +19,8 @@ from PySide6.QtWidgets import (
 
 from .. import chemplots as cp
 from .. import hydrochem as hc
+from .analysispage import figure_panel
+from .panels import Switch
 from .widgets import FigureDoc
 
 TABLE = "Results table"
@@ -41,40 +40,29 @@ class ChemDoc(QWidget):
         self.df = None
         self.results = None
         self.title = ""
+        self._many = False
         self.project = None
         self.boundary = None
         v = QVBoxLayout(self)
-        v.setContentsMargins(0, 6, 0, 0)
-
-        top = QHBoxLayout()
-        top.setContentsMargins(8, 0, 8, 0)
-        top.addWidget(QLabel("Figure"))
+        v.setContentsMargins(0, 0, 0, 0)
         self.combo = QComboBox()
         self.combo.addItems(self.DIAGRAMS)
-        self.combo.setMaxVisibleItems(20)
-        self.combo.setMinimumWidth(210)
-        top.addWidget(self.combo)
-        self.by_label = QLabel("Colour by")
-        self.by = QComboBox()
-        self.by.setMinimumWidth(120)
-        self.by.setToolTip("Mark the points by sample, or by a column of the table such as aquifer or year")
-        top.addWidget(self.by_label)
-        top.addWidget(self.by)
-        self.par_label = QLabel("Show")
-        self.par = QComboBox()
-        self.par.setMinimumWidth(120)
-        top.addWidget(self.par_label)
-        top.addWidget(self.par)
-        self.median = QCheckBox("Median of each well")
-        self.median.setToolTip("One point per well (and per group), so that wells sampled often do not dominate")
-        top.addWidget(self.median)
-        top.addStretch()
-        self.btn_open = QPushButton("Open data...")
-        self.btn_save = QPushButton("Save figure...")
-        self.btn_table = QPushButton("Save results...")
+        p = self.panel = figure_panel("Water chemistry", self.combo)
+        s = self.points = p.section("Points")
+        self.by, self.par = QComboBox(), QComboBox()
+        for b in (self.by, self.par):
+            b.setMinimumWidth(60)
+            b.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        s.add(self.by, "Colour by", "Mark the points by sample, or by a column of the table such as aquifer or year")
+        s.add(self.par, "Map of")
+        self.median = s.add(Switch("Median of each well"), tip="One point per well (and per group), so that wells sampled often do not "
+                            "dominate")
+        s = p.section("Data and files")
+        self.btn_open = QPushButton("Open samples")
+        self.btn_save = QPushButton("Save figure, 700 DPI")
+        self.btn_table = QPushButton("Save results table")
         for b in (self.btn_open, self.btn_save, self.btn_table):
-            top.addWidget(b)
-        v.addLayout(top)
+            s.add(b)
 
         self.fig = FigureDoc(empty=empty)
         self.table = QTableWidget()
@@ -106,6 +94,7 @@ class ChemDoc(QWidget):
 
     def apply_theme(self):
         self.fig.apply_theme()
+        self.panel.apply_theme()
 
     def set_data(self, df, title="", project=None, boundary=None):
         self.df = hc.with_year(df)
@@ -123,7 +112,7 @@ class ChemDoc(QWidget):
         for box in (self.by, self.par):
             box.blockSignals(False)
         many = "borehole_id" in self.df and self.df["borehole_id"].duplicated().any()
-        self.median.setEnabled(bool(many))
+        self._many = bool(many)
         if not many:
             self.median.setChecked(False)
         self._show()
@@ -136,11 +125,10 @@ class ChemDoc(QWidget):
     def _controls(self):
         name = self.combo.currentText()
         table, is_map = name in (TABLE, LIMITS), name == cp.MAP
-        for w in (self.par_label, self.par):
-            w.setVisible(is_map)
-        for w in (self.by_label, self.by):
-            w.setVisible(not is_map and not table)
-        self.median.setVisible(not table)
+        self.par.setEnabled(is_map)
+        self.by.setEnabled(not is_map and not table)
+        self.median.setEnabled(not table and self._many)
+        self.points.setVisible(not table)
         self.btn_save.setEnabled(self.df is not None and not table)
         self.btn_table.setEnabled(self.df is not None)
 

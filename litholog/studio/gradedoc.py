@@ -7,8 +7,6 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
-    QHBoxLayout,
-    QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
@@ -20,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from .. import gradeplots as gp
 from ..grade_model import guess_unit
+from .analysispage import figure_panel
 from .widgets import FigureDoc
 
 TABLES = ("Grade-tonnage table", "Search passes table", "Composites table")
@@ -34,26 +33,23 @@ class GradeDoc(QWidget):
         self.title = ""
         self.extra = {}                   # name -> function that draws the figure
         v = QVBoxLayout(self)
-        v.setContentsMargins(0, 6, 0, 0)
-        top = QHBoxLayout()
-        top.setContentsMargins(8, 0, 8, 0)
+        v.setContentsMargins(0, 0, 0, 0)
         self.combo, self.element = QComboBox(), QComboBox()
-        self.combo.setMinimumWidth(190)
+        p = self.panel = figure_panel("Block model", self.combo)
+        s = p.section("Grade")
+        self.element.setMinimumWidth(60)
+        self.element.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        s.add(self.element, "Grade")
         self.cut = QLineEdit()
-        self.cut.setPlaceholderText("cut-off")
-        self.cut.setMaximumWidth(80)
+        self.cut.setPlaceholderText("all blocks")
+        s.add(self.cut, "Cut-off", "Only blocks at or above this grade are shown in 3D")
         self.btn_3d = QPushButton("Show blocks in 3D")
-        self.btn_fig = QPushButton("Save figure...")
-        self.btn_out = QPushButton("Save blocks and tables...")
-        top.addWidget(QLabel("Show"))
-        top.addWidget(self.combo)
-        self.el_label = QLabel("Grade")
-        for w in (self.el_label, self.element, QLabel("above"), self.cut, self.btn_3d):
-            top.addWidget(w)
-        top.addStretch()
-        top.addWidget(self.btn_fig)
-        top.addWidget(self.btn_out)
-        v.addLayout(top)
+        s.add(self.btn_3d)
+        s = p.section("Files")
+        self.btn_fig = QPushButton("Save figure, 700 DPI")
+        self.btn_out = QPushButton("Save blocks and tables")
+        s.add(self.btn_fig)
+        s.add(self.btn_out)
         self.fig = FigureDoc(empty=empty)
         self.table = QTableWidget()
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -77,6 +73,7 @@ class GradeDoc(QWidget):
 
     def apply_theme(self):
         self.fig.apply_theme()
+        self.panel.apply_theme()
 
     def clear(self):
         self.gm, self.extra = None, {}

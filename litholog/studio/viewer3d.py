@@ -16,6 +16,8 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 from pyvistaqt import QtInteractor
 
 from ..gradeplots import _label
+from ..grid import _nearest_fill
+from ..maps import colour_map
 from ..survey import interpolate_path, minimum_curvature
 from . import render, theme
 from .furniture import Furniture, round_length
@@ -46,8 +48,6 @@ DEFAULT_LOOK = {"texture": "pattern", "vivid": False, "edges": False, "smooth": 
 WATER = "#22B8F0"
 CLIPPED = ("unit", "grade", "property", "terrain", "water_table")     # what the clip plane cuts
 AXES = {"x": 0, "y": 1, "z": 2}
-# Tints of the ground from low to high; colours of height, not of land cover.
-RELIEF = ("#3F7A40", "#6B9B4B", "#98B55C", "#C6C57C", "#D8BE88", "#B39067", "#8F7258", "#E6E0D6")
 CONSTRAINT_COLORS = {"pinchout": "#E0524F", "absent": "#8E44AD", "thickness": "#1B7837"}
 
 
@@ -78,25 +78,16 @@ def _quarter(x, y, cut, xs, ys):
     return (xs < xm if "w" in cut else xs > xm) & (ys < ym if "s" in cut else ys > ym)
 
 
-def _filled_in(z):
-    """The grid with its blanks taken from the nearest value."""
-    from scipy.ndimage import distance_transform_edt
-
-    ok = np.isfinite(z)
-    return z if ok.all() or not ok.any() else z[tuple(distance_transform_edt(~ok, return_distances=False, return_indices=True))]
-
-
 def relief_picture(x, y, z, n=1100):
     """Shaded relief of a grid as colours, first row in the north."""
-    from matplotlib.colors import LinearSegmentedColormap
     from scipy.ndimage import gaussian_filter, zoom
 
-    z = _filled_in(np.asarray(z, float))
+    z = _nearest_fill(np.asarray(z, float))
     k = max(1.0, n / max(z.shape))
     big = gaussian_filter(zoom(z, k, order=1, grid_mode=False), max(k * 0.6, 0.6))
     lo, hi = np.percentile(big, [1, 99])
     t = np.clip((big - lo) / max(hi - lo, 1e-9), 0, 1)
-    rgb = LinearSegmentedColormap.from_list("relief", RELIEF)(t)[..., :3]
+    rgb = colour_map("relief")(t)[..., :3]
     gy, gx = np.gradient(big, max(np.ptp(y), 1e-9) / big.shape[0], max(np.ptp(x), 1e-9) / big.shape[1])
     steep = max(float(np.percentile(np.hypot(gx, gy), 96)), 1e-9)
     rgb = rgb * (1 + 0.30 * np.clip((gx - gy) / steep, -1, 1))[..., None]       # lit from the north-west
@@ -595,7 +586,7 @@ class Viewer3D(QWidget):
                 from ..section import _on_model
 
                 X, Y = np.meshgrid(np.clip(x, m.x[0], m.x[-1]), np.clip(y, m.y[0], m.y[-1]))
-                full = np.where(np.isfinite(full), full, _on_model(m, _filled_in(m.ground), X, Y))
+                full = np.where(np.isfinite(full), full, _on_model(m, _nearest_fill(m.ground), X, Y))
             z = full
             if m is not None and m.inside is not None:
                 near = m.inside[np.clip(np.round((y - m.y[0]) / m.cell).astype(int), 0, len(m.y) - 1)][

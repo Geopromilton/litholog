@@ -44,7 +44,6 @@ class AnalysisTools:
         if not self._need_model():
             return
         from ..aquifer import saturated_volumes, water_table, wells_from_project
-        from ..maps import map_figure
 
         own = wells_from_project(self.project)
         sources = (["The WaterLevels sheet"] if own is not None else []) + ["A file of observation wells..."]
@@ -88,17 +87,13 @@ class AnalysisTools:
         v = saturated_volumes(self.model, wt, self._sy())
         vals = wt.wells.rename(columns={"well_id": "borehole_id"}).assign(value=wt.wells["wt"])
 
-        def make():
-            return map_figure(wt.grid, vals, "water", legend=self.project.legend, method="idw",
-                              title=" ".join(x for x in (self._title(), str(reading)) if x))
-        self._show_doc(self.doc_map, make)
-        self._current_map = wt.grid
+        self.add_made_map(f"Water table, {reading}", wt.grid, vals, "water", " ".join(x for x in (self._title(), str(reading)) if x))
         self._water = wt.grid.z
         self.viewer.show_surface(self.model, wt.grid.z, name="water_table")
         if self.p_opacity.value() > 40:
             self.p_opacity.setValue(40)
         self._refresh_tree()
-        self.log(f"Water table ({reading}) from {len(wt.wells)} wells; the map is under Map.")
+        self.log(f"Water table ({reading}) from {len(wt.wells)} wells; the map is under Maps.")
         for _, r in v.iterrows():
             store = f", storage {r['storage_mcm']:,.2f} MCM" if r.get("storage_mcm", 0) > 0 else ""
             self.log(f"  {self._unit_name(r['code'])}: {r['saturated_mcm']:,.1f} of {r['volume_mcm']:,.1f} MCM saturated "
@@ -221,6 +216,7 @@ class AnalysisTools:
     def _set_chemistry(self, df, source):
         from .. import hydrochem as lhc
 
+        self.analyses.set_project(self.project, df)
         self.doc_chem.set_data(df, title=self._title(), project=self.project, boundary=self.boundary)
         self.chem_results = res = self.doc_chem.results
         self.docs.setCurrentWidget(self.doc_chem)

@@ -416,6 +416,16 @@ def grid_attribute(project: Project, attr: str, method: str = "idw", cell: float
     return Grid(gx, gy, z, cell), vals
 
 
+def _nearest_fill(z):
+    """The grid with its blanks taken from the nearest value."""
+    from scipy.ndimage import distance_transform_edt
+
+    ok = np.isfinite(z)
+    if ok.all() or not ok.any():
+        return z
+    return z[tuple(distance_transform_edt(~ok, return_distances=False, return_indices=True))]
+
+
 def coverage(px, py, gx, gy, inside) -> float | None:
     """Share of the study-area cells that lie inside the boreholes' convex hull."""
     if len(px) < 3 or _nearly_collinear(px, py) or not inside.any():

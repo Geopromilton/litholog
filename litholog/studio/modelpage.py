@@ -287,6 +287,9 @@ class ModelTools:
         t.clear()
         self.holes.set_project(self.project)
         self.sec_list.set_project(self.project)
+        self._maps_project()
+        self._refresh_map_names()
+        self.analyses.set_project(self.project, self.doc_chem.df)
         self._fill_plan()
         self._refresh_sections()
         for w, text in self._empties:
