@@ -1,6 +1,4 @@
-from pathlib import Path
 import pandas as pd
-import pytest
 
 from litholog import (
     Project,
@@ -10,13 +8,11 @@ from litholog import (
     piper_figure,
     read_las,
     rqd_quality,
-    save_piper,
     save_striplog,
     stiff_figure,
     to_meq,
     water_type,
 )
-from litholog.cli import main
 from litholog.patterns import Legend
 
 

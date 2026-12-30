@@ -48,7 +48,6 @@ def load_dem(path) -> DEM:
 def _load_hgt(path=None):
     """SRTM .hgt tile (1 or 3 arc-second, big-endian int16, named after its SW corner, e.g. N08E077)."""
     import gzip
-    import math
     import re
     import zipfile
     from pyproj import CRS

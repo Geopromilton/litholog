@@ -95,7 +95,7 @@ def test_start_page_and_tools(tmp_path):
     """The program opens on the Start page; every tool can be reached at any width; a project is listed once it is open."""
     import subprocess
 
-    code = f"""
+    code = """
 import os, time
 from PySide6.QtWidgets import QApplication, QToolButton
 app = QApplication([])
@@ -117,7 +117,7 @@ for wide in (760, 1100, 1700):
         for b in strip.findChildren(QToolButton):
             if b.isVisible() and b is not strip.more_btn:
                 assert b.sizeHint().width() <= b.width() + 1 and b.geometry().right() <= strip.width(), (wide, page, b.text())
-                seen |= set(leaves(b.menu())) if b.menu() else {{b.defaultAction()}}
+                seen |= set(leaves(b.menu())) if b.menu() else {b.defaultAction()}
         missing = [c.key for c in w.ribbon.buttons.values() if c.page == page and c not in seen]
         assert not missing, (wide, page, missing)
 w.show_page("Home")

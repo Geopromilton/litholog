@@ -11,7 +11,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 from .assay import grade_statistics  # noqa: E402
-from .geostat import auto_variogram, decluster  # noqa: E402
+from .geostat import auto_variogram  # noqa: E402
 from .grade_model import GradeBlockModel, cross_validate_grades, guess_unit  # noqa: E402
 from .style import NAVY, paper  # noqa: E402
 

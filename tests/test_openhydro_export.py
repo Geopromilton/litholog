@@ -6,7 +6,7 @@ import pytest
 
 from litholog import load_project
 from litholog.cli import main
-from litholog.openhydro import export_openhydro, parse_layer_option, soundings_table, observation_wells_table
+from litholog.openhydro import parse_layer_option, soundings_table, observation_wells_table
 
 
 def _project(tmp_path):

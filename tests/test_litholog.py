@@ -354,7 +354,6 @@ def test_boundary_auto_utm_zone_and_clipping(tmp_path):
 # --- Smooth solids ------------------------------------------------------------------
 
 def test_smooth_solids_and_views(tmp_path):
-    import numpy as np
 
     from litholog.model3d import build_model
     from litholog.solid import VIEWS, build_solids, export_solids, solid_figure

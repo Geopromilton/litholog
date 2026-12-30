@@ -1,10 +1,8 @@
 import numpy as np
 import pandas as pd
-import pytest
 
 from litholog import (
     Borehole,
-    Project,
     SurpacString,
     composite_assays,
     minimum_curvature,
