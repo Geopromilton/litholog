@@ -1,0 +1,126 @@
+{
+ "_note": "Sheets, columns and headings that input files may use since version 7.0. Lines may be added, never taken away.",
+ "columns": {
+  "boreholes": ["borehole_id", "x", "y", "elevation", "total_depth"],
+  "lithology": ["borehole_id", "from", "to", "code", "description"],
+  "construction": ["borehole_id", "from", "to", "element", "diameter", "material"],
+  "water_levels": ["borehole_id", "date", "depth"],
+  "downhole": ["borehole_id", "depth", "parameter", "value", "unit"],
+  "geotech": ["borehole_id", "from", "to", "spt_n", "n60", "rqd", "recovery", "weathering"],
+  "water_quality": ["borehole_id", "date", "ca", "mg", "na", "k", "cl", "so4", "hco3", "co3", "no3", "f", "ph", "temp", "tds", "ec"],
+  "survey": ["borehole_id", "depth", "dip", "azimuth"],
+  "assays": ["borehole_id", "from", "to"],
+  "fractures": ["borehole_id", "depth", "dip", "dip_direction", "aperture", "yield", "remarks"]
+ },
+ "numeric": {
+  "boreholes": ["x", "y", "elevation", "total_depth"],
+  "lithology": ["from", "to"],
+  "construction": ["from", "to", "diameter"],
+  "water_levels": ["depth"],
+  "downhole": ["depth", "value"],
+  "geotech": ["from", "to", "spt_n", "n60", "rqd", "recovery"],
+  "water_quality": ["ca", "mg", "na", "k", "cl", "so4", "hco3", "co3", "no3", "f", "ph", "temp", "tds", "ec"],
+  "survey": ["depth", "dip", "azimuth"],
+  "assays": ["from", "to"],
+  "fractures": ["depth", "dip", "dip_direction", "aperture", "yield"]
+ },
+ "sheet_names": {
+  "boreholes": ["boreholes", "borehole", "collars", "collar", "locations", "wells", "sites"],
+  "lithology": ["lithology", "litho", "strata", "lithologs", "litholog", "geology"],
+  "construction": ["construction", "well_construction", "casing", "completion"],
+  "water_levels": ["water_levels", "water_level", "waterlevels", "wl", "swl"],
+  "downhole": ["downhole", "downhole_data", "geophysics", "logs", "measurements"],
+  "geotech": ["geotech", "geotechnical", "spt", "rqd", "coring", "core_recovery"],
+  "water_quality": ["water_quality", "waterquality", "hydrochem", "chemistry", "water_chemistry", "wq"],
+  "survey": ["survey", "surveys", "deviation", "trajectory", "directional"],
+  "assays": ["assays", "assay", "grades", "geochem", "chemistry_intervals"],
+  "fractures": ["fractures", "fracture", "joints", "discontinuities", "structural"],
+  "legend": ["legend", "lithology_legend", "codes", "lithology_codes"]
+ },
+ "headings": {
+  "boreholes": {
+   "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id", "name"],
+   "x": ["x", "easting", "longitude", "lon", "long"],
+   "y": ["y", "northing", "latitude", "lat"],
+   "elevation": ["elevation", "elev", "rl", "ground_level", "ground_elevation", "gl", "z"],
+   "dip": ["dip", "collar_dip", "hole_dip"],
+   "azimuth": ["azimuth", "collar_azimuth", "hole_azimuth"],
+   "total_depth": ["total_depth", "td", "depth", "drilled_depth", "total_drilled_depth"]
+  },
+  "lithology": {
+   "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id"],
+   "from": ["from", "depth_from", "top", "from_depth", "top_depth"],
+   "to": ["to", "depth_to", "bottom", "to_depth", "bottom_depth", "base"],
+   "code": ["code", "lithology_code", "litho_code", "lith_code", "rock_code", "lithology"],
+   "description": ["description", "desc", "remarks", "log_description"]
+  },
+  "construction": {
+   "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id"],
+   "from": ["from", "depth_from", "top"],
+   "to": ["to", "depth_to", "bottom"],
+   "element": ["element", "type", "component", "item"],
+   "diameter": ["diameter", "dia", "size"],
+   "material": ["material", "remarks"]
+  },
+  "water_levels": {
+   "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id"],
+   "date": ["date", "measured_on", "date_measured"],
+   "depth": ["depth", "depth_to_water", "dtw", "swl", "water_level", "wl"]
+  },
+  "downhole": {
+   "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id"],
+   "depth": ["depth", "md"],
+   "parameter": ["parameter", "param", "variable", "log", "curve"],
+   "value": ["value", "reading", "val"],
+   "unit": ["unit", "units"]
+  },
+  "geotech": {
+   "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id"],
+   "from": ["from", "depth_from", "top", "from_depth"],
+   "to": ["to", "depth_to", "bottom", "to_depth"],
+   "spt_n": ["spt_n", "spt", "n_value", "n", "blows"],
+   "n60": ["n60", "n_60", "spt_n60", "corrected_n"],
+   "rqd": ["rqd", "rqd_pct", "rqd_%", "rock_quality"],
+   "recovery": ["recovery", "tcr", "scr", "core_recovery", "cr_%", "rec_%"],
+   "weathering": ["weathering", "grade", "weathering_grade"]
+  },
+  "water_quality": {
+   "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id", "sample_id"],
+   "date": ["date", "sampled_on", "date_sampled"],
+   "ca": ["ca", "calcium", "ca2"],
+   "mg": ["mg", "magnesium", "mg2"],
+   "na": ["na", "sodium", "na_plus"],
+   "k": ["k", "potassium", "k_plus"],
+   "cl": ["cl", "chloride", "chlorine"],
+   "so4": ["so4", "sulfate", "sulphate", "so42"],
+   "hco3": ["hco3", "bicarbonate"],
+   "co3": ["co3", "carbonate"],
+   "no3": ["no3", "nitrate"],
+   "f": ["f", "fluoride"],
+   "ph": ["ph"],
+   "temp": ["temp", "temperature", "temp_c", "water_temperature"],
+   "tds": ["tds", "total_dissolved_solids"],
+   "ec": ["ec", "electrical_conductivity", "conductivity"]
+  },
+  "survey": {
+   "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id"],
+   "depth": ["depth", "md", "measured_depth"],
+   "dip": ["dip"],
+   "azimuth": ["azimuth", "azi", "bearing", "dir", "azm"]
+  },
+  "assays": {
+   "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id", "sample_id"],
+   "from": ["from", "depth_from", "top", "from_depth"],
+   "to": ["to", "depth_to", "bottom", "to_depth"]
+  },
+  "fractures": {
+   "borehole_id": ["borehole_id", "borehole", "bh_id", "bh", "well_id", "well", "id", "hole_id"],
+   "depth": ["depth", "md"],
+   "dip": ["dip", "dip_angle"],
+   "dip_direction": ["dip_direction", "dip_dir", "azimuth", "dir"],
+   "aperture": ["aperture", "width"],
+   "yield": ["yield", "flow", "water_yield"],
+   "remarks": ["remarks", "desc", "description"]
+  }
+ }
+}
