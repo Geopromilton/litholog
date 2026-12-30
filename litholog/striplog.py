@@ -256,7 +256,7 @@ def _page_figure(bh, legend, s: Style, top, bottom, page_no, n_pages):
     foot = pg.axes(s.margin, s.page_h - s.margin - s.footer_h, usable, s.footer_h)
     foot.text(0, s.footer_h * 0.6, f"LithoLog Studio {__version__}",
               fontsize=7, color="#777777", va="center")
-    foot.text(0.5, s.footer_h * 0.6, f"Vertical scale " + (f"1:{scale:,.0f}" if s.scale else f"≈ 1:{_round_scale(scale):,}"),
+    foot.text(0.5, s.footer_h * 0.6, "Vertical scale " + (f"1:{scale:,.0f}" if s.scale else f"≈ 1:{_round_scale(scale):,}"),
               fontsize=7, color="#777777", va="center", ha="center")
     foot.text(1, s.footer_h * 0.6, f"Page {page_no} of {n_pages}",
               fontsize=7, color="#777777", va="center", ha="right")

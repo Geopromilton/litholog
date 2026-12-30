@@ -1,6 +1,5 @@
 from pathlib import Path
 import zipfile
-import pytest
 
 from litholog import load_project, export_boreholes_dxf, export_section_dxf, export_contours_dxf, export_kmz
 from litholog.cli import main

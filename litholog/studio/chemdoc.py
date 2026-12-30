@@ -147,7 +147,6 @@ class ChemDoc(QWidget):
         self._controls()
         if self.df is None:
             return
-        import matplotlib.pyplot as plt
 
         name = self.combo.currentText()
         if name in (TABLE, LIMITS):

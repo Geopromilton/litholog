@@ -30,7 +30,6 @@ def use_in_matplotlib():
     """Make Inter the default matplotlib font (once)."""
     if _done['mpl'] or not available():
         return
-    import matplotlib
     from matplotlib import font_manager, rcParams
     for f in FILES.values():
         p = FONT_DIR / f

@@ -14,7 +14,7 @@ import pandas as pd
 
 from . import hydrochem as hc
 from . import quality as wq
-from .hydrochem import NAVY, _handles, _letter, _pair, _plan, _share_bars, plt
+from .hydrochem import NAVY, _letter, _pair, _plan, _share_bars, plt
 
 LABELS = {"ph": "pH", "ec": "EC (µS/cm)", "tds": "TDS (mg/L)", "hardness": "Hardness as CaCO$_3$ (mg/L)",
           "ca": "Ca$^{2+}$ (mg/L)", "mg": "Mg$^{2+}$ (mg/L)", "na": "Na$^+$ (mg/L)", "k": "K$^+$ (mg/L)",

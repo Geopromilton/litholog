@@ -1,0 +1,117 @@
+# Lint and layout rules. CI and pre-commit use the same version of ruff (see pyproject.toml, extra "dev").
+line-length = 120
+target-version = "py310"
+extend-exclude = ["packaging", "docs"]        # packaging/ is changed only when somebody asks for it
+
+[lint]
+# Real mistakes: syntax, undefined and unused names, bad comparisons, common traps. Not matters of taste.
+select = ["B", "E4", "E7", "E9", "F", "W"]
+ignore = [
+    "B007",    # an unused loop variable that says what is looped over
+    "B905",    # zip() without strict=
+]
+
+[lint.per-file-ignores]
+"litholog/speciation.py" = ["B023"]           # the function is used inside the same turn of the loop
+"litholog/geotech.py" = ["F841"]              # an unused sum; left alone, the file decides soil classes
+"litholog/studio/viewer3d.py" = ["F841"]
+
+[format]
+# Files written before the layout check was added. They keep their layout, so that the history of the calculations stays
+# readable. New files are checked. To take a file off this list, reformat it in a commit that changes nothing else.
+exclude = [
+    "examples/make_sample.py",
+    "litholog/__init__.py",
+    "litholog/__main__.py",
+    "litholog/ags.py",
+    "litholog/app.py",
+    "litholog/aquifer.py",
+    "litholog/assay.py",
+    "litholog/boundary.py",
+    "litholog/chart.py",
+    "litholog/chemplots.py",
+    "litholog/cli.py",
+    "litholog/constraints.py",
+    "litholog/correlate.py",
+    "litholog/dem.py",
+    "litholog/dxf.py",
+    "litholog/earthworks.py",
+    "litholog/fence.py",
+    "litholog/fractures.py",
+    "litholog/geostat.py",
+    "litholog/geotech.py",
+    "litholog/grade_model.py",
+    "litholog/gradeplots.py",
+    "litholog/grid.py",
+    "litholog/horizons.py",
+    "litholog/hydrochem.py",
+    "litholog/imagery.py",
+    "litholog/io.py",
+    "litholog/kmz.py",
+    "litholog/las.py",
+    "litholog/maps.py",
+    "litholog/model3d.py",
+    "litholog/openhydro.py",
+    "litholog/paths.py",
+    "litholog/patterns.py",
+    "litholog/pit.py",
+    "litholog/project.py",
+    "litholog/property3d.py",
+    "litholog/quality.py",
+    "litholog/recharge.py",
+    "litholog/section.py",
+    "litholog/solid.py",
+    "litholog/speciation.py",
+    "litholog/strat.py",
+    "litholog/striplog.py",
+    "litholog/studio/__init__.py",
+    "litholog/studio/__main__.py",
+    "litholog/studio/analysis.py",
+    "litholog/studio/analysispage.py",
+    "litholog/studio/app.py",
+    "litholog/studio/chemdoc.py",
+    "litholog/studio/dialogs.py",
+    "litholog/studio/furniture.py",
+    "litholog/studio/gradedoc.py",
+    "litholog/studio/graphics.py",
+    "litholog/studio/legendbar.py",
+    "litholog/studio/logo.py",
+    "litholog/studio/mainwindow.py",
+    "litholog/studio/mappage.py",
+    "litholog/studio/mining.py",
+    "litholog/studio/modelpage.py",
+    "litholog/studio/modelpanels.py",
+    "litholog/studio/output.py",
+    "litholog/studio/panels.py",
+    "litholog/studio/render.py",
+    "litholog/studio/sections.py",
+    "litholog/studio/shell.py",
+    "litholog/studio/smoke.py",
+    "litholog/studio/startpage.py",
+    "litholog/studio/theme.py",
+    "litholog/studio/viewer3d.py",
+    "litholog/studio/widgets.py",
+    "litholog/style.py",
+    "litholog/surpac.py",
+    "litholog/survey.py",
+    "litholog/typeface.py",
+    "litholog/validate.py",
+    "litholog/validation.py",
+    "litholog/wellplot.py",
+    "litholog_studio_entry.py",
+    "tests/test_ags.py",
+    "tests/test_chemistry.py",
+    "tests/test_graphics.py",
+    "tests/test_imagery.py",
+    "tests/test_litholog.py",
+    "tests/test_logo.py",
+    "tests/test_mining.py",
+    "tests/test_numerics.py",
+    "tests/test_openhydro_export.py",
+    "tests/test_phase2.py",
+    "tests/test_phase3.py",
+    "tests/test_phase4.py",
+    "tests/test_phase5.py",
+    "tests/test_sections.py",
+    "tests/test_studio.py",
+]

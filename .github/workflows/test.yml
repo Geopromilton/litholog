@@ -1,5 +1,6 @@
 name: tests
 
+# "lint" checks the code with ruff. "test" runs every test with a coverage report on each Python version of pyproject.toml.
 # The desktop tests open real windows, so they need a virtual screen and the Linux graphics libraries.
 on:
   push:
@@ -9,13 +10,25 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.17.8
+      - run: ruff check --output-format=github .
+      - run: ruff format --check .
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.12"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,4 +41,18 @@ jobs:
             libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 \
             libxcb-render-util0 libxcb-image0 libfontconfig1 libglx-mesa0 libgl1-mesa-dri
       - run: pip install -e ".[gui,dev]"
-      - run: xvfb-run -a -s "-screen 0 1600x1000x24" pytest -q
+      - name: Tests with coverage
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" pytest -q --cov --cov-report=term-missing --cov-report=xml
+      - name: Coverage table on the page of this run
+        if: always() && hashFiles('coverage.xml') != ''
+        run: |
+          echo "### Coverage on Python ${{ matrix.python-version }}" >> "$GITHUB_STEP_SUMMARY"
+          coverage report --format=markdown --no-skip-covered >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the coverage report
+        if: always() && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.xml
+          if-no-files-found: ignore
+          retention-days: 30

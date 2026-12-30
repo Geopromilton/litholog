@@ -13,6 +13,11 @@ dependencies = ["numpy", "pandas", "matplotlib>=3.5", "openpyxl", "scipy", "pysh
 keywords = ["borehole", "lithology", "hydrogeology", "geology", "strip log", "well log"]
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "License :: OSI Approved :: MIT License",
     "Topic :: Scientific/Engineering :: GIS",
 ]
@@ -22,7 +27,8 @@ classifiers = [
 gui = ["PySide6", "pyvista", "pyvistaqt", "qtawesome"]
 # Browser app
 app = ["streamlit>=1.50"]
-dev = ["pytest", "streamlit>=1.50"]
+# Tests and checks. The same ruff version stands in .pre-commit-config.yaml and .github/workflows/test.yml.
+dev = ["pytest", "pytest-cov>=7", "pre-commit", "ruff==0.17.8", "streamlit>=1.50"]
 
 [project.scripts]
 litholog = "litholog.cli:main"
@@ -43,3 +49,13 @@ litholog = ["data/*", "data/tutorial/*", "fonts/*"]
 testpaths = ["tests"]
 addopts = "-p no:cacheprovider"
 norecursedirs = ["_internal", "Backup", "CheckOriginal", "portable", "scratch", "decompiled_*", "*.exe_extracted", "_archive", ".venv*", "litholog_source_ribbon"]
+
+[tool.coverage.run]
+source = ["litholog"]
+branch = true
+patch = ["subprocess", "_exit"]        # the desktop tests run the studio in programs of their own
+
+[tool.coverage.report]
+skip_covered = true
+show_missing = true
+exclude_also = ["if __name__ == .__main__.:"]
