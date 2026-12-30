@@ -104,6 +104,7 @@ if len(project.water_quality):
 | Minimum curvature, SPT N60 and (N1)60, charge balance, cut and fill | exact results and published factor tables (`tests/test_numerics.py`) |
 | Mineral saturation (calcite, dolomite, gypsum) | the seawater example of the PHREEQC manual, within 0.03 |
 | Kriging weights, variance and block kriging | a separate hand-built solution (`tests/test_mining.py`) |
+| Layer volumes, wedges, pinch-outs, saturated storage, contours | answers worked out by hand on a square site (`tests/test_known_answers.py`) |
 | Ultimate pit | every possible pit on 260 small random models |
 | AGS4 import | a small hand-written file only. Compare the first real file you load with its PDF logs |
 
@@ -117,6 +118,9 @@ Person's decision. The ultimate pit has no ramps, scheduling, discounting or min
 pip install -e ".[gui,dev]"
 pytest -q                     # on Linux without a screen: xvfb-run -a pytest -q
 ```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) lists the checks that GitHub runs. [AGENTS.md](AGENTS.md) holds the data flow, the rules
+for the calculations and what coding agents must leave alone.
 
 ```
 litholog/            library, command line, browser app (app.py)

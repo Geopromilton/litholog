@@ -1,0 +1,25 @@
+# Set up once with "pre-commit install". The checks then run on the files of each commit.
+# Not touched: packaging and launchers, the example data and its copies, fonts and the manual of version 5.2.
+exclude: |
+  (?x)^(
+    packaging/.*|
+    docs/archive-5.2/.*|
+    examples/(output|tutorial)/.*|
+    examples/.*\.csv|
+    litholog/(data|fonts)/.*|
+    tests/data/.*\.ags|
+    LICENSE|
+    Launcher\.cs|
+    .*\.(bat|ps1|spec)
+  )$
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
